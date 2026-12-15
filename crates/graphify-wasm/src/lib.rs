@@ -15,6 +15,7 @@ use std::ptr;
 use std::slice;
 use std::sync::{Mutex, MutexGuard};
 
+use graphify_core::analyze;
 use graphify_core::arena::{GraphArena, NodeId};
 use graphify_core::codec;
 use graphify_core::query;
@@ -257,6 +258,52 @@ pub extern "C" fn graph_render_rgba(
     })
 }
 
+/// Hit-test a device-pixel coordinate, select the node under it, and return
+/// its dense node id (`-1` when no active node was hit).
+///
+/// The projection matches [`graph_render_rgba`] so UI clicks line up with the
+/// rendered framebuffer.
+#[no_mangle]
+pub extern "C" fn graph_pick_node(
+    px: f32,
+    py: f32,
+    width: u32,
+    height: u32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> i32 {
+    with_state(|state| {
+        let picked = {
+            let Some(graph) = state.graph.as_ref() else {
+                return -1;
+            };
+            render::pick_node(
+                graph,
+                &state.layout,
+                &state.active,
+                px,
+                py,
+                width,
+                height,
+                zoom,
+                pan_x,
+                pan_y,
+            )
+        };
+        let Some(id) = picked else {
+            return -1;
+        };
+        state.selected = Some(id);
+        state.active = state
+            .graph
+            .as_ref()
+            .map(|graph| ActiveSubset::compute(graph, Some(id)))
+            .unwrap_or_default();
+        id.0 as i32
+    })
+}
+
 /// Query the graph and return a JSON string packed as `(ptr << 32) | len`.
 ///
 /// The returned allocation must be released with [`wasm_free`] using the low
@@ -288,6 +335,10 @@ pub extern "C" fn graph_query_json(ptr: *const u8, len: usize, depth: u32, budge
     let Some(json) = json else {
         return 0;
     };
+    pack_json(&json)
+}
+
+fn pack_json(json: &str) -> u64 {
     let out = alloc_bytes(json.as_bytes());
     if out.is_null() {
         return 0;
@@ -295,6 +346,137 @@ pub extern "C" fn graph_query_json(ptr: *const u8, len: usize, depth: u32, budge
     let ptr_bits = out as usize as u64;
     let len_bits = json.len() as u64 & 0xFFFF_FFFF;
     (ptr_bits << 32) | len_bits
+}
+
+/// Return the top-degree god nodes as packed JSON (`(ptr << 32) | len`).
+///
+/// The JSON object has the shape
+/// `{"limit":N,"nodes":[{"id","key","label","kind","degree","degree_in",
+/// "degree_out","community","community_name"?}]}`. Returns `0` when no graph
+/// is loaded or `limit` is zero.
+#[no_mangle]
+pub extern "C" fn graph_god_nodes_json(limit: u32) -> u64 {
+    if limit == 0 {
+        return 0;
+    }
+    let json = with_state(|state| {
+        let graph = state.graph.as_ref()?;
+        Some(god_nodes_json_string(graph, limit as usize))
+    });
+    let Some(json) = json else {
+        return 0;
+    };
+    pack_json(&json)
+}
+
+fn god_nodes_json_string(graph: &GraphArena, limit: usize) -> String {
+    let gods = analyze::god_nodes(graph, limit);
+    let mut out = String::new();
+    let _ = write!(out, "{{\"limit\":{},\"nodes\":[", limit);
+    for (idx, god) in gods.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let record = graph.node(god.node);
+        let community = record.map(|n| n.community.0).unwrap_or(0);
+        out.push_str("{\"id\":");
+        let _ = write!(out, "{}", god.node.0);
+        out.push_str(",\"key\":");
+        push_json_string(&mut out, &god.key);
+        out.push_str(",\"label\":");
+        push_json_string(&mut out, &god.label);
+        out.push_str(",\"kind\":");
+        push_json_string(&mut out, god.kind.as_str());
+        let _ = write!(
+            out,
+            ",\"degree\":{},\"degree_in\":{},\"degree_out\":{},\"community\":{}",
+            god.degree, god.degree_in, god.degree_out, community
+        );
+        if let Some(record) = record {
+            if let Some(community_name) = graph.community_labels.get(&record.community) {
+                out.push_str(",\"community_name\":");
+                push_json_string(&mut out, community_name);
+            }
+        }
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Return explanatory info for a single node as packed JSON
+/// (`(ptr << 32) | len`), including metadata, degree, summary text, and
+/// immediate connections. Returns `0` for missing graph or invalid node id.
+#[no_mangle]
+pub extern "C" fn graph_node_json(node: i32) -> u64 {
+    if node < 0 {
+        return 0;
+    }
+    let json = with_state(|state| {
+        let graph = state.graph.as_ref()?;
+        node_json_string(graph, NodeId(node as u32))
+    });
+    let Some(json) = json else {
+        return 0;
+    };
+    pack_json(&json)
+}
+
+fn node_json_string(graph: &GraphArena, node: NodeId) -> Option<String> {
+    let info = query::explain(graph, node)?;
+    let mut out = String::new();
+    out.push_str("{\"node\":{\"id\":");
+    let _ = write!(out, "{}", info.node.0);
+    out.push_str(",\"key\":");
+    push_json_string(&mut out, &info.key);
+    out.push_str(",\"label\":");
+    push_json_string(&mut out, &info.label);
+    out.push_str(",\"kind\":");
+    push_json_string(&mut out, info.kind.as_str());
+    out.push_str(",\"file_path\":");
+    push_json_string(&mut out, &info.file_path);
+    let _ = write!(
+        out,
+        ",\"line_start\":{},\"line_end\":{},\"community\":{},\"degree_in\":{},\"degree_out\":{},\"degree\":{}",
+        info.line_start,
+        info.line_end,
+        info.community.0,
+        info.degree_in,
+        info.degree_out,
+        info.degree
+    );
+    if let Some(community_name) = &info.community_name {
+        out.push_str(",\"community_name\":");
+        push_json_string(&mut out, community_name);
+    }
+    out.push_str(",\"summary\":");
+    push_json_string(&mut out, &info.summary);
+    out.push_str(",\"connections\":[");
+    for (idx, conn) in info.connections.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let direction = match conn.direction {
+            query::ConnectionDirection::Outgoing => "outgoing",
+            query::ConnectionDirection::Incoming => "incoming",
+        };
+        let _ = write!(
+            out,
+            "{{\"direction\":\"{}\",\"edge\":{},\"neighbor\":{}",
+            direction, conn.edge.0, conn.neighbor.0
+        );
+        out.push_str(",\"neighbor_key\":");
+        push_json_string(&mut out, &conn.neighbor_key);
+        out.push_str(",\"neighbor_label\":");
+        push_json_string(&mut out, &conn.neighbor_label);
+        out.push_str(",\"relation\":");
+        push_json_string(&mut out, conn.relation.as_str());
+        out.push_str(",\"provenance\":");
+        push_json_string(&mut out, conn.provenance.as_str());
+        out.push('}');
+    }
+    out.push_str("]}}");
+    Some(out)
 }
 
 fn query_json_string(graph: &GraphArena, term: &str, depth: usize, budget: usize) -> String {
@@ -510,6 +692,62 @@ mod tests {
         let packed = graph_query_json(b"alpha".as_ptr(), 5, 2, 100);
         assert_ne!(packed, 0);
         assert_eq!((packed & 0xFFFF_FFFF) as usize, json.len());
+    }
+
+    #[test]
+    fn god_nodes_and_node_info_json_include_expected_fields() {
+        let g = sample_graph();
+        let gods = god_nodes_json_string(&g, 10);
+        assert!(gods.contains("\"limit\":10"));
+        assert!(gods.contains("\"nodes\":["));
+        assert!(gods.contains("\"key\":\"src/a.rs::beta\""));
+        assert!(gods.contains("\"degree\":2"));
+        assert!(gods.contains("\"community_name\":\"core\""));
+
+        let info = node_json_string(&g, NodeId(0)).unwrap();
+        assert!(info.contains("\"key\":\"src/a.rs::alpha\""));
+        assert!(info.contains("\"summary\":"));
+        assert!(info.contains("\"connections\":["));
+        assert!(info.contains("\"neighbor\":1"));
+        assert!(info.contains("\"direction\":\"outgoing\""));
+        assert!(node_json_string(&g, NodeId(99)).is_none());
+    }
+
+    #[test]
+    fn wasm_pick_node_selects_a_rendered_node() {
+        let g = sample_graph();
+        let encoded = codec::encode(&g);
+        let buffer = wasm_alloc(encoded.len());
+        assert!(!buffer.is_null());
+        // SAFETY: buffer has `encoded.len()` writable bytes.
+        unsafe {
+            ptr::copy_nonoverlapping(encoded.as_ptr(), buffer, encoded.len());
+        }
+        assert_eq!(graph_load_bin(buffer, encoded.len()), 0);
+        wasm_free(buffer, encoded.len());
+        graph_step_layout(4);
+
+        let mut picked = -1;
+        'scan: for y in 0..48 {
+            for x in 0..64 {
+                let id = graph_pick_node(x as f32, y as f32, 64, 48, 1.0, 0.0, 0.0);
+                if id >= 0 {
+                    picked = id;
+                    break 'scan;
+                }
+            }
+        }
+        assert!((0..3).contains(&picked), "expected a node hit, got {picked}");
+        assert_eq!(
+            graph_pick_node(-100.0, -100.0, 64, 48, 1.0, 0.0, 0.0),
+            -1
+        );
+
+        let packed = graph_god_nodes_json(2);
+        assert_ne!(packed, 0);
+        assert_eq!((packed & 0xFFFF_FFFF) as usize, god_nodes_json_string(&g, 2).len());
+        assert_eq!(graph_node_json(0) & 0xFFFF_FFFF, node_json_string(&g, NodeId(0)).unwrap().len() as u64);
+        assert_eq!(graph_node_json(-1), 0);
     }
 
     #[test]

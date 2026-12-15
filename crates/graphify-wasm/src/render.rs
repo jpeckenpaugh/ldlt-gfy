@@ -487,54 +487,12 @@ impl Renderer {
             return &self.pixels;
         }
 
-        let positions = layout.positions();
-        let max_nodes = positions.len().min(graph.nodes.len());
-        let nodes: Vec<usize> = active
-            .nodes
-            .iter()
-            .copied()
-            .filter(|&idx| idx < max_nodes)
-            .collect();
+        let Projection {
+            nodes,
+            points: projected,
+        } = project_active(graph, layout, active, width, height, zoom, pan_x, pan_y);
         if nodes.is_empty() {
             return &self.pixels;
-        }
-
-        // Fit the active world-space bounding box into the viewport, then
-        // apply the caller's zoom and pan (pan is in device pixels).
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        for &idx in &nodes {
-            let pos = positions[idx];
-            min_x = min_x.min(pos[0]);
-            max_x = max_x.max(pos[0]);
-            min_y = min_y.min(pos[1]);
-            max_y = max_y.max(pos[1]);
-        }
-        let center_x = (min_x + max_x) * 0.5;
-        let center_y = (min_y + max_y) * 0.5;
-        let half_w = ((max_x - min_x) * 0.5).max(1.0);
-        let half_h = ((max_y - min_y) * 0.5).max(1.0);
-        let fit = (width as f32 / (2.0 * half_w)).min(height as f32 / (2.0 * half_h)) * 0.88;
-        let zoom = if zoom.is_finite() && zoom > 0.0 {
-            zoom
-        } else {
-            1.0
-        };
-        let pan_x = if pan_x.is_finite() { pan_x } else { 0.0 };
-        let pan_y = if pan_y.is_finite() { pan_y } else { 0.0 };
-        let scale = fit.max(1.0e-6) * zoom;
-        let screen_cx = width as f32 * 0.5 + pan_x;
-        let screen_cy = height as f32 * 0.5 + pan_y;
-
-        let mut projected: Vec<[f32; 2]> = Vec::with_capacity(nodes.len());
-        for &idx in &nodes {
-            let pos = positions[idx];
-            projected.push([
-                screen_cx + (pos[0] - center_x) * scale,
-                screen_cy + (pos[1] - center_y) * scale,
-            ]);
         }
 
         let pixels = &mut self.pixels;
@@ -573,8 +531,7 @@ impl Renderer {
                 continue;
             };
             let p = projected[local];
-            let degree = node.degree_in.saturating_add(node.degree_out) as f32;
-            let radius = (2.6 + degree.sqrt() * 0.95).min(12.0);
+            let radius = node_radius(graph, idx);
             let rgb = community_color(node.community.0);
             draw_disc(
                 pixels,
@@ -612,6 +569,148 @@ impl Renderer {
 
         &self.pixels
     }
+}
+
+struct Projection {
+    nodes: Vec<usize>,
+    points: Vec<[f32; 2]>,
+}
+
+/// Project the active nodes from world space into device pixels using the
+/// same fit/zoom/pan transform as [`Renderer::render_active`].
+fn project_active(
+    graph: &GraphArena,
+    layout: &Layout,
+    active: &ActiveSubset,
+    width: u32,
+    height: u32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> Projection {
+    if width == 0 || height == 0 {
+        return Projection {
+            nodes: Vec::new(),
+            points: Vec::new(),
+        };
+    }
+    let positions = layout.positions();
+    let max_nodes = positions.len().min(graph.nodes.len());
+    let nodes: Vec<usize> = active
+        .nodes
+        .iter()
+        .copied()
+        .filter(|&idx| idx < max_nodes)
+        .collect();
+    if nodes.is_empty() {
+        return Projection {
+            nodes,
+            points: Vec::new(),
+        };
+    }
+
+    // Fit the active world-space bounding box into the viewport, then apply
+    // the caller's zoom and pan (pan is in device pixels).
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &idx in &nodes {
+        let pos = positions[idx];
+        min_x = min_x.min(pos[0]);
+        max_x = max_x.max(pos[0]);
+        min_y = min_y.min(pos[1]);
+        max_y = max_y.max(pos[1]);
+    }
+    let center_x = (min_x + max_x) * 0.5;
+    let center_y = (min_y + max_y) * 0.5;
+    let half_w = ((max_x - min_x) * 0.5).max(1.0);
+    let half_h = ((max_y - min_y) * 0.5).max(1.0);
+    let fit = (width as f32 / (2.0 * half_w)).min(height as f32 / (2.0 * half_h)) * 0.88;
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let pan_x = if pan_x.is_finite() { pan_x } else { 0.0 };
+    let pan_y = if pan_y.is_finite() { pan_y } else { 0.0 };
+    let scale = fit.max(1.0e-6) * zoom;
+    let screen_cx = width as f32 * 0.5 + pan_x;
+    let screen_cy = height as f32 * 0.5 + pan_y;
+
+    let mut projected: Vec<[f32; 2]> = Vec::with_capacity(nodes.len());
+    for &idx in &nodes {
+        let pos = positions[idx];
+        projected.push([
+            screen_cx + (pos[0] - center_x) * scale,
+            screen_cy + (pos[1] - center_y) * scale,
+        ]);
+    }
+    Projection {
+        nodes,
+        points: projected,
+    }
+}
+
+fn node_radius(graph: &GraphArena, node_idx: usize) -> f32 {
+    let degree = graph
+        .nodes
+        .as_slice()
+        .get(node_idx)
+        .map(|node| node.degree_in.saturating_add(node.degree_out))
+        .unwrap_or(0) as f32;
+    (2.6 + degree.sqrt() * 0.95).min(12.0)
+}
+
+/// Hit-test a device-pixel coordinate against the active nodes.
+///
+/// Uses the exact same projection and node radii as [`Renderer::render_active`]
+/// so clicking a rendered node selects the expected node.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_node(
+    graph: &GraphArena,
+    layout: &Layout,
+    active: &ActiveSubset,
+    px: f32,
+    py: f32,
+    width: u32,
+    height: u32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> Option<NodeId> {
+    if !px.is_finite() || !py.is_finite() {
+        return None;
+    }
+    let Projection { nodes, points } = project_active(
+        graph, layout, active, width, height, zoom, pan_x, pan_y,
+    );
+    let mut best: Option<(f32, NodeId)> = None;
+    for (local, &idx) in nodes.iter().enumerate() {
+        let Some(node) = graph.nodes.as_slice().get(idx) else {
+            continue;
+        };
+        let p = points[local];
+        if !p[0].is_finite() || !p[1].is_finite() {
+            continue;
+        }
+        let radius = node_radius(graph, idx) + 3.0;
+        let dx = px - p[0];
+        let dy = py - p[1];
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq <= radius * radius {
+            let better = match best {
+                None => true,
+                Some((best_dist, best_id)) => {
+                    dist_sq < best_dist || (dist_sq == best_dist && node.id < best_id)
+                }
+            };
+            if better {
+                best = Some((dist_sq, node.id));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
 }
 
 fn blend_pixel(pixels: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 4]) {
@@ -843,6 +942,43 @@ mod tests {
             .to_vec();
         assert_eq!(selected.len(), plain.len());
         assert_ne!(plain, selected, "selection highlight must change pixels");
+    }
+
+    #[test]
+    fn pick_node_hits_projected_node_centers_and_misses_background() {
+        let g = sample_graph();
+        let mut layout = Layout::new(g.nodes.len());
+        layout.step(g.edges.as_slice(), 10);
+        let active = ActiveSubset::compute(&g, None);
+        let Projection { nodes, points } = project_active(&g, &layout, &active, 96, 72, 1.0, 0.0, 0.0);
+        assert_eq!(nodes.len(), 3);
+        for (local, &_idx) in nodes.iter().enumerate() {
+            let p = points[local];
+            let picked = pick_node(&g, &layout, &active, p[0], p[1], 96, 72, 1.0, 0.0, 0.0);
+            assert!(picked.is_some());
+        }
+        // Far outside any node radius.
+        assert_eq!(
+            pick_node(&g, &layout, &active, -50.0, -50.0, 96, 72, 1.0, 0.0, 0.0),
+            None
+        );
+        // Zoom + pan should shift the projection consistently.
+        let p = points[0];
+        let zoomed_x = 48.0 + (p[0] - 48.0) * 1.5 + 12.0;
+        let zoomed_y = 36.0 + (p[1] - 36.0) * 1.5 + 8.0;
+        let zoomed = pick_node(
+            &g,
+            &layout,
+            &active,
+            zoomed_x,
+            zoomed_y,
+            96,
+            72,
+            1.5,
+            12.0,
+            8.0,
+        );
+        assert!(zoomed.is_some());
     }
 
     #[test]

@@ -251,6 +251,9 @@
   var panX = 0.0;
   var panY = 0.0;
   var dragging = false;
+  var moved = false;
+  var downX = 0;
+  var downY = 0;
   var lastX = 0;
   var lastY = 0;
   var imageData = null;
@@ -326,7 +329,7 @@
     dirty = true;
     updateMetrics();
     setStatus("Loaded " + sourceLabel + " — " + bytes.length + " bytes");
-    resultsEl.innerHTML = '<p class="empty">Run a query to inspect nodes.</p>';
+    populateGodNodes();
     return true;
   }
 
@@ -399,6 +402,9 @@
 
   canvas.addEventListener("mousedown", function (ev) {
     dragging = true;
+    moved = false;
+    downX = ev.clientX;
+    downY = ev.clientY;
     lastX = ev.clientX;
     lastY = ev.clientY;
     canvas.classList.add("dragging");
@@ -407,19 +413,42 @@
 
   window.addEventListener("mousemove", function (ev) {
     if (!dragging) return;
+    if (!moved && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 4) {
+      moved = true;
+    }
     var dpr = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
-    panX += (ev.clientX - lastX) * dpr;
-    panY += (ev.clientY - lastY) * dpr;
+    if (moved) {
+      panX += (ev.clientX - lastX) * dpr;
+      panY += (ev.clientY - lastY) * dpr;
+      dirty = true;
+    }
     lastX = ev.clientX;
     lastY = ev.clientY;
-    dirty = true;
   });
 
-  window.addEventListener("mouseup", function () {
+  window.addEventListener("mouseup", function (ev) {
     if (!dragging) return;
     dragging = false;
     canvas.classList.remove("dragging");
+    if (!moved && loaded && hasGraph) {
+      handleCanvasClick(ev);
+    }
   });
+
+  function handleCanvasClick(ev) {
+    var rect = canvas.getBoundingClientRect();
+    var scaleX = canvas.width / Math.max(1, rect.width);
+    var scaleY = canvas.height / Math.max(1, rect.height);
+    var px = (ev.clientX - rect.left) * scaleX;
+    var py = (ev.clientY - rect.top) * scaleY;
+    var picked = hypervisor.pickNode(px, py, canvas.width, canvas.height, zoom, panX, panY);
+    dirty = true;
+    if (picked >= 0) {
+      showNodeInfo(picked);
+    } else if (hypervisor.selectNode(-1) === 0) {
+      dirty = true;
+    }
+  }
 
   canvas.addEventListener("wheel", function (ev) {
     ev.preventDefault();
@@ -487,6 +516,81 @@
       .replace(/"/g, "&quot;");
   }
 
+  function bindNodeCards() {
+    var cards = resultsEl.querySelectorAll(".node-card");
+    for (var i = 0; i < cards.length; i++) {
+      (function (card) {
+        card.addEventListener("click", function () {
+          var id = parseInt(card.getAttribute("data-node-id"), 10);
+          if (!isFinite(id)) return;
+          if (hypervisor.selectNode(id) === 0) {
+            dirty = true;
+          }
+          showNodeInfo(id);
+        });
+      })(cards[i]);
+    }
+  }
+
+  function populateGodNodes() {
+    var result = hypervisor.godNodesJson(10);
+    if (!result || !result.nodes) {
+      resultsEl.innerHTML = '<p class="empty">God nodes unavailable.</p>';
+      return;
+    }
+    var html = "<h3>God nodes (top " + result.nodes.length + ")</h3>";
+    if (result.nodes.length === 0) {
+      html += '<p class="empty">No nodes in this graph.</p>';
+    }
+    for (var i = 0; i < result.nodes.length; i++) {
+      var node = result.nodes[i];
+      html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
+      html += '<div class="node-title">' + escapeHtml(node.label || node.key) + "</div>";
+      html += '<div class="node-meta">' + escapeHtml(node.kind) +
+        " · degree " + escapeHtml(node.degree) +
+        " (in " + escapeHtml(node.degree_in) + ", out " + escapeHtml(node.degree_out) + ")" +
+        " · community " + escapeHtml(node.community) +
+        (node.community_name ? " (" + escapeHtml(node.community_name) + ")" : "") + "</div>";
+      html += "</div>";
+    }
+    resultsEl.innerHTML = html;
+    bindNodeCards();
+  }
+
+  function showNodeInfo(nodeId) {
+    var info = hypervisor.nodeJson(nodeId);
+    if (!info || !info.node) {
+      resultsEl.innerHTML = '<p class="empty">No info for node #' + escapeHtml(nodeId) + ".</p>";
+      return;
+    }
+    var node = info.node;
+    var html = "<h3>Selected node</h3>";
+    html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
+    html += '<div class="node-title">' + escapeHtml(node.label || node.key) + "</div>";
+    html += '<div class="node-meta">' + escapeHtml(node.kind) + " · " +
+      escapeHtml(node.file_path) + ":" + escapeHtml(node.line_start) +
+      " · community " + escapeHtml(node.community) +
+      (node.community_name ? " (" + escapeHtml(node.community_name) + ")" : "") +
+      " · degree " + escapeHtml(node.degree) +
+      " (in " + escapeHtml(node.degree_in) + ", out " + escapeHtml(node.degree_out) + ")</div>";
+    html += "</div>";
+    var connections = node.connections || [];
+    html += "<h3>Connections (" + connections.length + ")</h3>";
+    if (connections.length === 0) {
+      html += '<p class="empty">No connections.</p>';
+    }
+    for (var i = 0; i < connections.length; i++) {
+      var conn = connections[i];
+      html += '<div class="node-meta">' + escapeHtml(conn.direction) + " · " +
+        escapeHtml(conn.relation) + " · " +
+        escapeHtml(conn.neighbor_label || conn.neighbor_key) + " · " +
+        escapeHtml(conn.provenance) + "</div>";
+    }
+    html += "<h3>Node info JSON</h3><pre id=\"json-output\">" +
+      escapeHtml(JSON.stringify(info, null, 2)) + "</pre>";
+    resultsEl.innerHTML = html;
+  }
+
   function showQueryResult(result) {
     if (!result || !result.nodes) {
       resultsEl.innerHTML = '<p class="empty">No result (load a graph first).</p>';
@@ -510,15 +614,7 @@
     html += "<h3>JSON</h3><pre id=\"json-output\">" +
       escapeHtml(JSON.stringify(result, null, 2)) + "</pre>";
     resultsEl.innerHTML = html;
-    var cards = resultsEl.querySelectorAll(".node-card");
-    for (var j = 0; j < cards.length; j++) {
-      cards[j].addEventListener("click", function () {
-        var id = parseInt(this.getAttribute("data-node-id"), 10);
-        if (hypervisor.selectNode(id) === 0) {
-          dirty = true;
-        }
-      });
-    }
+    bindNodeCards();
   }
 
   function runQuery() {

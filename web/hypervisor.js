@@ -61,34 +61,66 @@
       return self;
     }
 
-    this._initPromise = (typeof WebAssembly.instantiateStreaming === "function"
-      ? WebAssembly.instantiateStreaming(fetch(url), {})
+    function fetchBytes() {
+      return fetch(url)
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+          }
+          return response.arrayBuffer();
+        })
+        .then(function (buffer) {
+          return WebAssembly.instantiate(buffer, {});
+        })
+        .then(finish);
+    }
+
+    function readLocalFile() {
+      if (
+        typeof process === "undefined" ||
+        !process.versions ||
+        !process.versions.node ||
+        typeof require !== "function"
+      ) {
+        return null;
+      }
+      var filePath = url;
+      if (/^file:\/\//i.test(filePath)) {
+        try {
+          filePath = require("url").fileURLToPath(filePath);
+        } catch (_err) {
+          /* keep original path */
+        }
+      }
+      var fs = require("fs");
+      return Promise.resolve()
+        .then(function () {
+          return fs.promises.readFile(filePath);
+        })
+        .then(function (buffer) {
+          return WebAssembly.instantiate(buffer, {});
+        })
+        .then(finish);
+    }
+
+    var viaFetch;
+    if (typeof fetch === "function") {
+      if (typeof WebAssembly.instantiateStreaming === "function") {
+        viaFetch = WebAssembly.instantiateStreaming(fetch(url), {})
           .then(finish)
-          .catch(function () {
-            return fetch(url)
-              .then(function (response) {
-                if (!response.ok) {
-                  throw new Error("Failed to fetch " + url + " (" + response.status + ")");
-                }
-                return response.arrayBuffer();
-              })
-              .then(function (buffer) {
-                return WebAssembly.instantiate(buffer, {});
-              })
-              .then(finish);
-          })
-      : fetch(url)
-          .then(function (response) {
-            if (!response.ok) {
-              throw new Error("Failed to fetch " + url + " (" + response.status + ")");
-            }
-            return response.arrayBuffer();
-          })
-          .then(function (buffer) {
-            return WebAssembly.instantiate(buffer, {});
-          })
-          .then(finish)
-    ).catch(function (err) {
+          .catch(fetchBytes);
+      } else {
+        viaFetch = fetchBytes();
+      }
+    } else {
+      viaFetch = Promise.reject(new Error("fetch is not available"));
+    }
+
+    this._initPromise = viaFetch.catch(function (fetchErr) {
+      var viaNode = readLocalFile();
+      if (viaNode) return viaNode;
+      throw fetchErr;
+    }).catch(function (err) {
       self._initPromise = null;
       self._ready = false;
       throw err;
@@ -156,6 +188,23 @@
   };
 
   /**
+   * Hit-test a canvas position and select the nearest node under it.
+   * Returns the dense node id on success or -1 when nothing was hit.
+   */
+  GraphifyHypervisor.prototype.pickNode = function (px, py, width, height, zoom, panX, panY) {
+    if (!this._ready || typeof this.exports.graph_pick_node !== "function") return -1;
+    return this.exports.graph_pick_node(
+      Math.fround(px == null ? 0.0 : px),
+      Math.fround(py == null ? 0.0 : py),
+      width >>> 0,
+      height >>> 0,
+      Math.fround(zoom == null ? 1.0 : zoom),
+      Math.fround(panX == null ? 0.0 : panX),
+      Math.fround(panY == null ? 0.0 : panY)
+    ) | 0;
+  };
+
+  /**
    * Render the graph into WASM memory and copy rgba8888 pixels into a
    * caller-provided ImageData. Returns true if pixels were written.
    */
@@ -195,6 +244,7 @@
    */
   GraphifyHypervisor.prototype.queryJson = function (term, depth, budget) {
     var ex = this._requireReady();
+    var self = this;
     var utf8 = new TextEncoder().encode(String(term == null ? "" : term));
     var text = this._withBytes(utf8, function (ptr, len) {
       var packed = ex.graph_query_json(
@@ -208,7 +258,7 @@
       var low = Number(value & 0xffffffffn);
       var high = Number((value >> 32n) & 0xffffffffn);
       if (!low || !high) return null;
-      var bytes = new Uint8Array(this.memory.buffer, high, low);
+      var bytes = new Uint8Array(self.exports.memory.buffer, high, low);
       var result = new TextDecoder().decode(bytes);
       ex.wasm_free(high, low);
       return result;
@@ -219,6 +269,39 @@
     } catch (_err) {
       return null;
     }
+  };
+
+  /** Decode a guest-allocated `(ptr << 32) | len` JSON result. */
+  GraphifyHypervisor.prototype._decodePackedJson = function (packed) {
+    if (packed === 0 || packed === 0n) return null;
+    var ex = this._requireReady();
+    var self = this;
+    var value = typeof packed === "bigint" ? packed : BigInt(packed);
+    var low = Number(value & 0xffffffffn);
+    var high = Number((value >> 32n) & 0xffffffffn);
+    if (!low || !high) return null;
+    var bytes = new Uint8Array(self.exports.memory.buffer, high, low);
+    var text = new TextDecoder().decode(bytes);
+    ex.wasm_free(high, low);
+    try {
+      return JSON.parse(text);
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  /** Return the top-degree god nodes as parsed JSON. */
+  GraphifyHypervisor.prototype.godNodesJson = function (limit) {
+    if (!this._ready || typeof this.exports.graph_god_nodes_json !== "function") return null;
+    var packed = this.exports.graph_god_nodes_json((limit == null ? 10 : limit) >>> 0);
+    return this._decodePackedJson(packed);
+  };
+
+  /** Return explanatory info (metadata, degree, connections) for one node. */
+  GraphifyHypervisor.prototype.nodeJson = function (nodeId) {
+    if (!this._ready || typeof this.exports.graph_node_json !== "function") return null;
+    var packed = this.exports.graph_node_json(nodeId | 0);
+    return this._decodePackedJson(packed);
   };
 
   function getStorageManager() {
