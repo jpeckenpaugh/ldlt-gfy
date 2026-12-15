@@ -7,6 +7,144 @@
 
 use graphify_core::arena::{EdgeRecord, GraphArena, NodeId, Provenance};
 
+/// Maximum number of nodes kept in the active layout/render working set.
+pub const MAX_RENDER_NODES: usize = 400;
+/// Maximum number of active edges kept for layout and rendering.
+pub const MAX_RENDER_EDGES: usize = 1200;
+
+/// Bounded working set of nodes and edges used for layout and rendering.
+///
+/// Large graphs can contain tens of thousands of nodes; interacting with all of
+/// them makes each frame quadratic and freezes the browser. The active set is
+/// capped to the highest-degree nodes plus the selected node and its direct
+/// neighbors.
+#[derive(Debug, Clone, Default)]
+pub struct ActiveSubset {
+    /// Sorted global node indices.
+    nodes: Vec<usize>,
+    /// Edges whose endpoints are both active, capped to [`MAX_RENDER_EDGES`].
+    edges: Vec<EdgeRecord>,
+}
+
+impl ActiveSubset {
+    /// Compute the bounded active subset for `graph` and `selected`.
+    pub fn compute(graph: &GraphArena, selected: Option<NodeId>) -> Self {
+        let node_count = graph.nodes.len();
+        if node_count == 0 {
+            return Self::default();
+        }
+
+        let mut degrees = vec![0u32; node_count];
+        let mut selected_neighbors = Vec::new();
+        let selected_idx = selected
+            .map(|id| id.index())
+            .filter(|&idx| idx < node_count);
+
+        for edge in graph.edges.as_slice() {
+            let u = edge.src.index();
+            let v = edge.dst.index();
+            if u >= node_count || v >= node_count {
+                continue;
+            }
+            if u == v {
+                degrees[u] = degrees[u].saturating_add(2);
+            } else {
+                degrees[u] = degrees[u].saturating_add(1);
+                degrees[v] = degrees[v].saturating_add(1);
+            }
+            if let Some(sel) = selected_idx {
+                if u == sel && v != sel {
+                    selected_neighbors.push(v);
+                } else if v == sel && u != sel {
+                    selected_neighbors.push(u);
+                }
+            }
+        }
+
+        let mut chosen = vec![false; node_count];
+        let mut nodes = Vec::with_capacity(MAX_RENDER_NODES.min(node_count));
+
+        // Selection has priority so the highlighted node and its neighborhood
+        // remain visible even when the graph is huge.
+        if let Some(sel) = selected_idx {
+            chosen[sel] = true;
+            nodes.push(sel);
+            selected_neighbors.sort_unstable();
+            selected_neighbors.dedup();
+            selected_neighbors.sort_unstable_by(|&a, &b| {
+                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
+            });
+            for neighbor in selected_neighbors {
+                if nodes.len() >= MAX_RENDER_NODES {
+                    break;
+                }
+                if !chosen[neighbor] {
+                    chosen[neighbor] = true;
+                    nodes.push(neighbor);
+                }
+            }
+        }
+
+        // Fill the remaining budget with the highest-degree nodes globally.
+        if nodes.len() < MAX_RENDER_NODES {
+            let mut rest: Vec<usize> = (0..node_count).filter(|&idx| !chosen[idx]).collect();
+            rest.sort_unstable_by(|&a, &b| {
+                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
+            });
+            for idx in rest {
+                if nodes.len() >= MAX_RENDER_NODES {
+                    break;
+                }
+                chosen[idx] = true;
+                nodes.push(idx);
+            }
+        }
+
+        nodes.sort_unstable();
+
+        // Prefer edges touching the selection, then fill with other active
+        // edges up to the edge budget.
+        let mut edges = Vec::with_capacity(MAX_RENDER_EDGES);
+        for pass in 0..2 {
+            if edges.len() >= MAX_RENDER_EDGES {
+                break;
+            }
+            let want_selected = pass == 0;
+            for edge in graph.edges.as_slice() {
+                if edges.len() >= MAX_RENDER_EDGES {
+                    break;
+                }
+                let u = edge.src.index();
+                let v = edge.dst.index();
+                if u >= node_count || v >= node_count || u == v {
+                    continue;
+                }
+                if !chosen[u] || !chosen[v] {
+                    continue;
+                }
+                let touches_selected =
+                    selected_idx.map_or(false, |sel| u == sel || v == sel);
+                if touches_selected != want_selected {
+                    continue;
+                }
+                edges.push(*edge);
+            }
+        }
+
+        Self { nodes, edges }
+    }
+
+    /// Active global node indices, sorted ascending.
+    pub fn nodes(&self) -> &[usize] {
+        &self.nodes
+    }
+
+    /// Active edges between active nodes.
+    pub fn edges(&self) -> &[EdgeRecord] {
+        &self.edges
+    }
+}
+
 /// Deterministic force-directed layout state.
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -50,11 +188,90 @@ impl Layout {
     }
 
     /// Advance the simulation by up to `steps` iterations.
+    ///
+    /// Only the active working set is simulated: for graphs larger than
+    /// [`MAX_RENDER_NODES`] this is the highest-degree nodes connected by the
+    /// supplied edges.
     pub fn step(&mut self, edges: &[EdgeRecord], steps: u32) {
-        let n = self.positions.len();
-        if n == 0 || steps == 0 {
+        let node_count = self.positions.len();
+        if node_count == 0 || steps == 0 {
             return;
         }
+        let nodes: Vec<usize> = if node_count <= MAX_RENDER_NODES {
+            (0..node_count).collect()
+        } else {
+            let mut degrees = vec![0u32; node_count];
+            for edge in edges {
+                let u = edge.src.index();
+                let v = edge.dst.index();
+                if u >= node_count || v >= node_count {
+                    continue;
+                }
+                if u == v {
+                    degrees[u] = degrees[u].saturating_add(2);
+                } else {
+                    degrees[u] = degrees[u].saturating_add(1);
+                    degrees[v] = degrees[v].saturating_add(1);
+                }
+            }
+            let mut order: Vec<usize> = (0..node_count).collect();
+            order.sort_unstable_by(|&a, &b| {
+                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
+            });
+            order.truncate(MAX_RENDER_NODES);
+            order.sort_unstable();
+            order
+        };
+        self.step_subset(&nodes, edges, steps);
+    }
+
+    /// Advance the simulation using only the supplied active nodes and edges.
+    ///
+    /// Repulsion and edge attraction are both O(K^2) / O(K + E_active) in the
+    /// size of `active_nodes` (capped by [`MAX_RENDER_NODES`] and
+    /// [`MAX_RENDER_EDGES`]), independent of the full graph size.
+    pub fn step_subset(&mut self, active_nodes: &[usize], edges: &[EdgeRecord], steps: u32) {
+        let total = self.positions.len();
+        if total == 0 || steps == 0 {
+            return;
+        }
+        let mut nodes: Vec<usize> = active_nodes
+            .iter()
+            .copied()
+            .filter(|&idx| idx < total)
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes.truncate(MAX_RENDER_NODES);
+        let n = nodes.len();
+        if n == 0 {
+            return;
+        }
+
+        let mut positions: Vec<[f32; 2]> = nodes.iter().map(|&idx| self.positions[idx]).collect();
+        let mut local_edges: Vec<(usize, usize, f32)> =
+            Vec::with_capacity(edges.len().min(MAX_RENDER_EDGES));
+        for edge in edges {
+            if local_edges.len() >= MAX_RENDER_EDGES {
+                break;
+            }
+            let Ok(u) = nodes.binary_search(&edge.src.index()) else {
+                continue;
+            };
+            let Ok(v) = nodes.binary_search(&edge.dst.index()) else {
+                continue;
+            };
+            if u == v {
+                continue;
+            }
+            let weight = if edge.weight.is_finite() {
+                edge.weight.clamp(0.2, 1.5)
+            } else {
+                1.0
+            };
+            local_edges.push((u, v, weight));
+        }
+
         let n_f = n as f32;
         // Ideal edge length / repulsion constant (Fruchterman-Reingold style).
         let k = 55.0 + n_f.sqrt() * 4.0;
@@ -63,11 +280,11 @@ impl Layout {
         for _ in 0..steps {
             let mut disp = vec![[0.0_f32; 2]; n];
 
-            // Pairwise repulsion.
+            // Pairwise repulsion over active nodes only.
             for i in 0..n {
-                let pi = self.positions[i];
+                let pi = positions[i];
                 for j in (i + 1)..n {
-                    let pj = self.positions[j];
+                    let pj = positions[j];
                     let mut dx = pi[0] - pj[0];
                     let mut dy = pi[1] - pj[1];
                     let mut dist_sq = dx * dx + dy * dy;
@@ -93,21 +310,11 @@ impl Layout {
                 }
             }
 
-            // Edge attraction.
-            for edge in edges {
-                let u = edge.src.index();
-                let v = edge.dst.index();
-                if u >= n || v >= n || u == v {
-                    continue;
-                }
-                let dx = self.positions[v][0] - self.positions[u][0];
-                let dy = self.positions[v][1] - self.positions[u][1];
+            // Edge attraction over active edges only.
+            for &(u, v, weight) in &local_edges {
+                let dx = positions[v][0] - positions[u][0];
+                let dy = positions[v][1] - positions[u][1];
                 let dist = (dx * dx + dy * dy).sqrt().max(0.01);
-                let weight = if edge.weight.is_finite() {
-                    edge.weight.clamp(0.2, 1.5)
-                } else {
-                    1.0
-                };
                 let force = (dist * dist) / k * weight;
                 let fx = dx / dist * force;
                 let fy = dy / dist * force;
@@ -120,8 +327,8 @@ impl Layout {
             // Gentle central gravity plus a cooling schedule.
             let temperature = (12.0 / (1.0 + self.iterations as f32 * 0.008)).max(0.35);
             for i in 0..n {
-                let px = self.positions[i][0];
-                let py = self.positions[i][1];
+                let px = positions[i][0];
+                let py = positions[i][1];
                 disp[i][0] -= px * 0.03;
                 disp[i][1] -= py * 0.03;
 
@@ -130,17 +337,21 @@ impl Layout {
                 let len = (dx * dx + dy * dy).sqrt();
                 if len > 1.0e-6 {
                     let step = len.min(temperature);
-                    self.positions[i][0] += dx / len * step;
-                    self.positions[i][1] += dy / len * step;
+                    positions[i][0] += dx / len * step;
+                    positions[i][1] += dy / len * step;
                 }
-                if !self.positions[i][0].is_finite() {
-                    self.positions[i][0] = 0.0;
+                if !positions[i][0].is_finite() {
+                    positions[i][0] = 0.0;
                 }
-                if !self.positions[i][1].is_finite() {
-                    self.positions[i][1] = 0.0;
+                if !positions[i][1].is_finite() {
+                    positions[i][1] = 0.0;
                 }
             }
             self.iterations = self.iterations.saturating_add(1);
+        }
+
+        for (local, &global) in nodes.iter().enumerate() {
+            self.positions[global] = positions[local];
         }
     }
 
@@ -232,11 +443,38 @@ impl Renderer {
     }
 
     /// Render the graph into the internal framebuffer and return its bytes.
+    ///
+    /// Only the bounded [`ActiveSubset`] (capped by [`MAX_RENDER_NODES`] and
+    /// [`MAX_RENDER_EDGES`]) is drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         graph: &GraphArena,
         layout: &Layout,
+        width: u32,
+        height: u32,
+        zoom: f32,
+        pan_x: f32,
+        pan_y: f32,
+        selected: Option<NodeId>,
+    ) -> &[u8] {
+        if width == 0 || height == 0 {
+            self.pixels.clear();
+            return &self.pixels;
+        }
+        let active = ActiveSubset::compute(graph, selected);
+        self.render_active(
+            graph, layout, &active, width, height, zoom, pan_x, pan_y, selected,
+        )
+    }
+
+    /// Render a precomputed bounded active subset.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_active(
+        &mut self,
+        graph: &GraphArena,
+        layout: &Layout,
+        active: &ActiveSubset,
         width: u32,
         height: u32,
         zoom: f32,
@@ -250,18 +488,25 @@ impl Renderer {
         }
 
         let positions = layout.positions();
-        let n = positions.len().min(graph.nodes.len());
-        if n == 0 {
+        let max_nodes = positions.len().min(graph.nodes.len());
+        let nodes: Vec<usize> = active
+            .nodes
+            .iter()
+            .copied()
+            .filter(|&idx| idx < max_nodes)
+            .collect();
+        if nodes.is_empty() {
             return &self.pixels;
         }
 
-        // Fit the world-space bounding box into the viewport, then apply the
-        // caller's zoom and pan (pan is in device pixels).
+        // Fit the active world-space bounding box into the viewport, then
+        // apply the caller's zoom and pan (pan is in device pixels).
         let mut min_x = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_y = f32::NEG_INFINITY;
-        for pos in &positions[..n] {
+        for &idx in &nodes {
+            let pos = positions[idx];
             min_x = min_x.min(pos[0]);
             max_x = max_x.max(pos[0]);
             min_y = min_y.min(pos[1]);
@@ -283,8 +528,9 @@ impl Renderer {
         let screen_cx = width as f32 * 0.5 + pan_x;
         let screen_cy = height as f32 * 0.5 + pan_y;
 
-        let mut projected: Vec<[f32; 2]> = Vec::with_capacity(n);
-        for pos in &positions[..n] {
+        let mut projected: Vec<[f32; 2]> = Vec::with_capacity(nodes.len());
+        for &idx in &nodes {
+            let pos = positions[idx];
             projected.push([
                 screen_cx + (pos[0] - center_x) * scale,
                 screen_cy + (pos[1] - center_y) * scale,
@@ -293,10 +539,14 @@ impl Renderer {
 
         let pixels = &mut self.pixels;
         // Edges first so nodes sit on top.
-        for edge in graph.edges.as_slice() {
-            let u = edge.src.index();
-            let v = edge.dst.index();
-            if u >= n || v >= n || u == v {
+        for edge in &active.edges {
+            let Ok(u) = nodes.binary_search(&edge.src.index()) else {
+                continue;
+            };
+            let Ok(v) = nodes.binary_search(&edge.dst.index()) else {
+                continue;
+            };
+            if u == v {
                 continue;
             }
             let touches_selected = selected == Some(edge.src) || selected == Some(edge.dst);
@@ -318,11 +568,11 @@ impl Renderer {
         }
 
         // Nodes colored by community.
-        for idx in 0..n {
+        for (local, &idx) in nodes.iter().enumerate() {
             let Some(node) = graph.nodes.as_slice().get(idx) else {
                 continue;
             };
-            let p = projected[idx];
+            let p = projected[local];
             let degree = node.degree_in.saturating_add(node.degree_out) as f32;
             let radius = (2.6 + degree.sqrt() * 0.95).min(12.0);
             let rgb = community_color(node.community.0);
@@ -593,6 +843,50 @@ mod tests {
             .to_vec();
         assert_eq!(selected.len(), plain.len());
         assert_ne!(plain, selected, "selection highlight must change pixels");
+    }
+
+    #[test]
+    fn large_graph_active_subset_is_bounded_and_includes_selection() {
+        let mut g = GraphArena::new();
+        let mut ids = Vec::new();
+        for i in 0..1000 {
+            ids.push(g.add_node(
+                &format!("n{i}"),
+                &format!("n{i}"),
+                NodeKind::Function,
+                "large.rs",
+                i,
+                i + 1,
+            ));
+        }
+        for i in 0..999 {
+            g.add_edge(
+                ids[i],
+                ids[i + 1],
+                EdgeKind::Calls,
+                Provenance::Extracted,
+                1.0,
+            );
+        }
+        g.rebuild_csr();
+
+        let selected = ids[999];
+        let active = ActiveSubset::compute(&g, Some(selected));
+        assert!(active.nodes().len() <= MAX_RENDER_NODES);
+        assert_eq!(active.nodes().len(), MAX_RENDER_NODES);
+        assert!(active.nodes().contains(&selected.index()));
+        assert!(active.nodes().contains(&ids[998].index()));
+        assert!(active.edges().len() <= MAX_RENDER_EDGES);
+
+        let mut layout = Layout::new(g.nodes.len());
+        let before = layout.positions()[0];
+        layout.step(g.edges.as_slice(), 2);
+        assert_eq!(layout.positions()[0], before);
+
+        let mut renderer = Renderer::new();
+        let pixels = renderer.render(&g, &layout, 64, 64, 1.0, 0.0, 0.0, Some(selected));
+        assert_eq!(pixels.len(), 64 * 64 * 4);
+        assert!(pixels.chunks_exact(4).any(|p| *p != BACKGROUND));
     }
 
     #[test]

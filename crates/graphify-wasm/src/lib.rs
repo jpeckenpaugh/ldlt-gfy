@@ -19,10 +19,11 @@ use graphify_core::arena::{GraphArena, NodeId};
 use graphify_core::codec;
 use graphify_core::query;
 
-use render::{Layout, Renderer};
+use render::{ActiveSubset, Layout, Renderer};
 
 struct WasmState {
     graph: Option<GraphArena>,
+    active: ActiveSubset,
     layout: Layout,
     renderer: Renderer,
     selected: Option<NodeId>,
@@ -32,6 +33,7 @@ impl Default for WasmState {
     fn default() -> Self {
         Self {
             graph: None,
+            active: ActiveSubset::default(),
             layout: Layout::new(0),
             renderer: Renderer::new(),
             selected: None,
@@ -122,8 +124,10 @@ pub extern "C" fn graph_load_bin(ptr: *const u8, len: usize) -> i32 {
         Err(_) => return -2,
     };
     let node_count = decoded.nodes.len();
+    let active = ActiveSubset::compute(&decoded, None);
     with_state(|state| {
         state.graph = Some(decoded);
+        state.active = active;
         state.layout.reset(node_count);
         state.renderer = Renderer::new();
         state.selected = None;
@@ -175,8 +179,14 @@ pub extern "C" fn graph_step_layout(steps: u32) {
         let Some(graph) = state.graph.as_ref() else {
             return;
         };
-        state.layout.ensure_size(graph.nodes.len());
-        state.layout.step(graph.edges.as_slice(), steps);
+        let node_count = graph.nodes.len();
+        if state.active.nodes().is_empty() && node_count > 0 {
+            state.active = ActiveSubset::compute(graph, state.selected);
+        }
+        state.layout.ensure_size(node_count);
+        state
+            .layout
+            .step_subset(state.active.nodes(), state.active.edges(), steps);
     });
 }
 
@@ -188,6 +198,11 @@ pub extern "C" fn graph_select_node(node: i32) -> i32 {
     with_state(|state| {
         if node < 0 {
             state.selected = None;
+            state.active = state
+                .graph
+                .as_ref()
+                .map(|graph| ActiveSubset::compute(graph, None))
+                .unwrap_or_default();
             return 0;
         }
         let Some(graph) = state.graph.as_ref() else {
@@ -198,6 +213,7 @@ pub extern "C" fn graph_select_node(node: i32) -> i32 {
             return -1;
         }
         state.selected = Some(id);
+        state.active = ActiveSubset::compute(graph, state.selected);
         0
     })
 }
@@ -222,9 +238,10 @@ pub extern "C" fn graph_render_rgba(
             return ptr::null();
         };
         let selected = state.selected;
-        let pixels = state.renderer.render(
+        let pixels = state.renderer.render_active(
             graph,
             &state.layout,
+            &state.active,
             width,
             height,
             zoom,
