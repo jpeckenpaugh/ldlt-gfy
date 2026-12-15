@@ -6,8 +6,8 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall, PendingEdge,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall, PendingEdge,
 };
 
 /// Extractor for Java source files.
@@ -42,7 +42,9 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Include the extension in the file id so same-stem siblings (e.g.
+    // `sample.java` and `sample.go`) do not collide in the graph arena.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -134,6 +136,31 @@ impl JavaContext<'_, '_> {
                     }
                 }
             }
+            "enum_constant" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(name_node, self.source).trim();
+                    if !name.is_empty() {
+                        let line = node.start_position().row + 1;
+                        let loc = node_location(node);
+                        let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), name, self.source_file, &loc, "constant"),
+                            parent_id,
+                            "case_of",
+                            self.source_file,
+                            &loc,
+                        );
+                        let mut cursor = node.walk();
+                        for child in node.named_children(&mut cursor) {
+                            if child.kind() == "class_body" {
+                                self.collect_defs(child, &id, true);
+                            }
+                        }
+                    }
+                }
+                return;
+            }
             "method_declaration" | "constructor_declaration" => {
                 if let Some(name_node) = node.child_by_field_name("name") {
                     let name = node_text(name_node, self.source).trim();
@@ -151,7 +178,7 @@ impl JavaContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id, format!("{name}()"), self.source_file, &loc, "method"),
+                            code_node(id, format!(".{name}()"), self.source_file, &loc, "method"),
                             parent_id,
                             relation,
                             self.source_file,
@@ -361,7 +388,7 @@ public class HelloService extends BaseService implements Greeter {
             Some("class")
         );
         assert_eq!(
-            node_by_label("greet()").node_type.as_deref(),
+            node_by_label(".greet()").node_type.as_deref(),
             Some("method")
         );
 
@@ -371,11 +398,11 @@ public class HelloService extends BaseService implements Greeter {
         let greet_id = &batch
             .nodes
             .iter()
-            .find(|n| n.label == "greet()" && n.source_location.as_deref() == Some("L15-L18"))
+            .find(|n| n.label == ".greet()" && n.source_location.as_deref() == Some("L15-L18"))
             .expect("missing HelloService.greet()")
             .id;
-        let init_id = &node_by_label("init()").id;
-        let helper_id = &node_by_label("helper()").id;
+        let init_id = &node_by_label(".init()").id;
+        let helper_id = &node_by_label(".helper()").id;
 
         assert!(batch.edges.iter().any(|e| {
             e.source == *hello_id && e.target == *base_id && e.relation == "inherits"

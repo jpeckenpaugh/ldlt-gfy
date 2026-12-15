@@ -6,8 +6,8 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall, PendingEdge,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall, PendingEdge,
 };
 
 /// Extractor for Go source files.
@@ -42,7 +42,9 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Include the extension in the file id so same-stem siblings (e.g.
+    // `sample.go` and `sample.java`) do not collide in the graph arena.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -105,7 +107,8 @@ impl GoContext<'_, '_> {
                     if !name.is_empty() {
                         let line = node.start_position().row + 1;
                         let loc = node_location(node);
-                        let node_type = match node.child_by_field_name("type").map(|t| t.kind()) {
+                        let type_node = node.child_by_field_name("type");
+                        let node_type = match type_node.map(|t| t.kind()) {
                             Some("struct_type") => "struct",
                             Some("interface_type") => "interface",
                             _ => "type",
@@ -116,12 +119,17 @@ impl GoContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id, name, self.source_file, &loc, node_type),
+                            code_node(id.clone(), name, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
                             &loc,
                         );
+                        if let Some(type_node) = type_node {
+                            if type_node.kind() == "interface_type" {
+                                self.collect_interface_methods(type_node, &id);
+                            }
+                        }
                     }
                 }
                 return;
@@ -195,7 +203,7 @@ impl GoContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id, format!("{name}()"), self.source_file, &loc, "method"),
+                            code_node(id, format!(".{name}()"), self.source_file, &loc, "method"),
                             &container_id,
                             relation,
                             self.source_file,
@@ -211,6 +219,47 @@ impl GoContext<'_, '_> {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             self.collect_defs(child, parent_id);
+        }
+    }
+
+    fn collect_interface_methods(&mut self, interface_node: Node<'_>, owner_id: &str) {
+        let mut cursor = interface_node.walk();
+        for elem in interface_node.named_children(&mut cursor) {
+            if elem.kind() != "method_elem" {
+                continue;
+            }
+            let name_node = elem.child_by_field_name("name").or_else(|| {
+                let mut c = elem.walk();
+                let found =
+                    elem.named_children(&mut c)
+                        .find(|n| matches!(n.kind(), "field_identifier" | "identifier"));
+                found
+            });
+            let Some(name_node) = name_node else { continue };
+            let m_name = node_text(name_node, self.source).trim();
+            if m_name.is_empty() {
+                continue;
+            }
+            let line = elem.start_position().row + 1;
+            let loc = node_location(elem);
+            let m_id = self.fresh_id(make_id(&[owner_id, m_name]), line);
+            register_symbol(&mut self.symbols, m_name, &m_id);
+            self.def_ids
+                .insert((elem.start_byte(), elem.end_byte()), m_id.clone());
+            add_contained_node(
+                self.batch,
+                code_node(
+                    m_id,
+                    format!(".{m_name}()"),
+                    self.source_file,
+                    &loc,
+                    "method",
+                ),
+                owner_id,
+                "has_method",
+                self.source_file,
+                &loc,
+            );
         }
     }
 
@@ -340,14 +389,14 @@ func helper() {
         );
         assert_eq!(node_by_label("Greeter").source_location.as_deref(), Some("L8-L10"));
         assert_eq!(node_by_label("Server").node_type.as_deref(), Some("struct"));
-        assert_eq!(node_by_label("Start()").node_type.as_deref(), Some("method"));
+        assert_eq!(node_by_label(".Start()").node_type.as_deref(), Some("method"));
         assert_eq!(
             node_by_label("helper()").node_type.as_deref(),
             Some("function")
         );
 
         let server_id = &node_by_label("Server").id;
-        let start_id = &node_by_label("Start()").id;
+        let start_id = &node_by_label(".Start()").id;
         let helper_id = &node_by_label("helper()").id;
 
         assert!(batch.edges.iter().any(|e| {

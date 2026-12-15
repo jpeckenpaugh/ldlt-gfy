@@ -8,8 +8,8 @@ pub mod languages;
 
 use graphify_core::ir::ExtractionBatch;
 use languages::{
-    CCppExtractor, GoExtractor, JavaExtractor, MarkdownExtractor, PythonExtractor, RustExtractor,
-    TsJsExtractor,
+    BashExtractor, CCppExtractor, CSharpExtractor, GoExtractor, JavaExtractor, MarkdownExtractor,
+    PhpExtractor, PythonExtractor, RubyExtractor, RustExtractor, TsJsExtractor,
 };
 
 pub use languages::Extractor;
@@ -20,6 +20,10 @@ static RUST_EXTRACTOR: RustExtractor = RustExtractor;
 static GO_EXTRACTOR: GoExtractor = GoExtractor;
 static C_CPP_EXTRACTOR: CCppExtractor = CCppExtractor;
 static JAVA_EXTRACTOR: JavaExtractor = JavaExtractor;
+static CSHARP_EXTRACTOR: CSharpExtractor = CSharpExtractor;
+static RUBY_EXTRACTOR: RubyExtractor = RubyExtractor;
+static PHP_EXTRACTOR: PhpExtractor = PhpExtractor;
+static BASH_EXTRACTOR: BashExtractor = BashExtractor;
 static MARKDOWN_EXTRACTOR: MarkdownExtractor = MarkdownExtractor;
 
 /// Registered extractors in deterministic dispatch order.
@@ -30,6 +34,10 @@ pub static EXTRACTORS: &[&dyn Extractor] = &[
     &GO_EXTRACTOR,
     &C_CPP_EXTRACTOR,
     &JAVA_EXTRACTOR,
+    &CSHARP_EXTRACTOR,
+    &RUBY_EXTRACTOR,
+    &PHP_EXTRACTOR,
+    &BASH_EXTRACTOR,
     &MARKDOWN_EXTRACTOR,
 ];
 

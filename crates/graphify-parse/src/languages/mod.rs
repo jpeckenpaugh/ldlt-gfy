@@ -8,19 +8,27 @@
 use graphify_core::ir::{ExtractionBatch, RawEdge, RawNode};
 use graphify_core::resolve::normalize_key;
 
+pub mod bash;
 pub mod c_cpp;
+pub mod csharp;
 pub mod go;
 pub mod java;
 pub mod markdown;
+pub mod php;
 pub mod python;
+pub mod ruby;
 pub mod rust;
 pub mod ts_js;
 
+pub use bash::{extract as extract_bash, BashExtractor};
 pub use c_cpp::{extract as extract_c_cpp, CCppExtractor};
+pub use csharp::{extract as extract_csharp, CSharpExtractor};
 pub use go::{extract as extract_go, GoExtractor};
 pub use java::{extract as extract_java, JavaExtractor};
 pub use markdown::{extract as extract_markdown, MarkdownExtractor};
+pub use php::{extract as extract_php, PhpExtractor};
 pub use python::{extract as extract_python, PythonExtractor};
+pub use ruby::{extract as extract_ruby, RubyExtractor};
 pub use rust::{extract as extract_rust, RustExtractor};
 pub use ts_js::{extract as extract_ts_js, TsJsExtractor};
 
