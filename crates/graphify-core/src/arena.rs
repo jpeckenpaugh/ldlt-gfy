@@ -782,13 +782,7 @@ mod tests {
 
         let defines = graph.add_edge(file, func, EdgeKind::Defines, Provenance::Extracted, 1.0);
         let calls = graph.add_edge(func, helper, EdgeKind::Calls, Provenance::Inferred, 0.75);
-        let recursive = graph.add_edge(
-            helper,
-            helper,
-            EdgeKind::Calls,
-            Provenance::Ambiguous,
-            0.5,
-        );
+        let recursive = graph.add_edge(helper, helper, EdgeKind::Calls, Provenance::Ambiguous, 0.5);
 
         assert_eq!(defines, EdgeId(0));
         assert_eq!(calls, EdgeId(1));

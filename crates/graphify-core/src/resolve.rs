@@ -110,25 +110,16 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
             raw_edge.source_file.clone()
         };
 
-        let Some(src_res) = resolve_endpoint(
-            graph,
-            &index,
-            &raw_edge.source,
-            &source_file,
-            None,
-        ) else {
+        let Some(src_res) = resolve_endpoint(graph, &index, &raw_edge.source, &source_file, None)
+        else {
             report.edges_skipped += 1;
             continue;
         };
 
         let imported = imports.get(&source_file);
-        let Some(dst_res) = resolve_endpoint(
-            graph,
-            &index,
-            &raw_edge.target,
-            &source_file,
-            imported,
-        ) else {
+        let Some(dst_res) =
+            resolve_endpoint(graph, &index, &raw_edge.target, &source_file, imported)
+        else {
             report.edges_skipped += 1;
             continue;
         };
@@ -148,9 +139,7 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
             if let Some(existing) = graph.edges.get_mut(existing_id) {
                 let rank_new = provenance_rank(provenance);
                 let rank_old = provenance_rank(existing.provenance);
-                if rank_new > rank_old
-                    || (rank_new == rank_old && weight > existing.weight)
-                {
+                if rank_new > rank_old || (rank_new == rank_old && weight > existing.weight) {
                     existing.provenance = provenance;
                     existing.weight = weight;
                     existing.relation = relation;
@@ -160,13 +149,7 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
             continue;
         }
 
-        let edge_id = graph.add_edge(
-            src_res.node,
-            dst_res.node,
-            relation,
-            provenance,
-            weight,
-        );
+        let edge_id = graph.add_edge(src_res.node, dst_res.node, relation, provenance, weight);
         edge_index.insert(key, edge_id.0);
         report.edges_added += 1;
         match provenance {
@@ -234,10 +217,7 @@ pub fn merge_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveRep
 }
 
 /// Alias for [`resolve_into`].
-pub fn resolve_extraction(
-    graph: &mut GraphArena,
-    batch: &ExtractionBatch,
-) -> ResolveReport {
+pub fn resolve_extraction(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveReport {
     resolve_into(graph, batch)
 }
 
@@ -314,9 +294,7 @@ impl ResolveIndex {
                         .entry(file_norm.clone())
                         .or_default()
                         .push(node.id);
-                    index
-                        .all_file_nodes
-                        .push((file_norm, node.id));
+                    index.all_file_nodes.push((file_norm, node.id));
                 }
             }
         }
@@ -384,8 +362,7 @@ fn build_import_context(
         if source_file.is_empty() {
             continue;
         }
-        let Some(target) = resolve_endpoint(graph, index, &edge.target, &source_file, None)
-        else {
+        let Some(target) = resolve_endpoint(graph, index, &edge.target, &source_file, None) else {
             continue;
         };
         let Some(target_node) = graph.node(target.node) else {
@@ -467,14 +444,9 @@ fn resolve_endpoint(
     if let Some((prefix, symbol)) = key.rsplit_once("::") {
         if !symbol.is_empty() {
             symbol_hint = Some(symbol);
-            if let Some(res) = resolve_symbol_candidates(
-                graph,
-                index,
-                symbol,
-                Some(prefix),
-                source_file,
-                imported,
-            ) {
+            if let Some(res) =
+                resolve_symbol_candidates(graph, index, symbol, Some(prefix), source_file, imported)
+            {
                 return Some(res);
             }
         }
@@ -496,18 +468,11 @@ fn resolve_endpoint(
         .get(key)
         .or_else(|| symbol_hint.and_then(|s| index.labels.get(s)))
         .or_else(|| index.norm_labels.get(&normalize_key(key)))
-        .or_else(|| {
-            symbol_hint.and_then(|s| index.norm_labels.get(&normalize_key(s)))
-        })
+        .or_else(|| symbol_hint.and_then(|s| index.norm_labels.get(&normalize_key(s))))
         .cloned()
         .unwrap_or_default();
     if !candidates.is_empty() {
-        return resolve_candidate_list(
-            graph,
-            &candidates,
-            source_file,
-            imported,
-        );
+        return resolve_candidate_list(graph, &candidates, source_file, imported);
     }
 
     // 6. File-ish fallback: module path without extension or with '/' separators.
@@ -621,7 +586,9 @@ fn resolve_candidate_list(
                 .iter()
                 .copied()
                 .filter(|id| {
-                    let Some(node) = graph.node(*id) else { return false };
+                    let Some(node) = graph.node(*id) else {
+                        return false;
+                    };
                     let file = graph.resolve(node.file_path).unwrap_or("");
                     let file_norm = normalize_path(file);
                     imported.contains(&file_norm)
@@ -763,19 +730,15 @@ pub fn map_relation(relation: &str) -> EdgeKind {
         return kind;
     }
     match relation.trim().to_ascii_lowercase().as_str() {
-        "contains" | "defines" | "declares" | "method" | "has" | "member"
-        | "field" | "property" => EdgeKind::Defines,
-        "imports" | "imports_from" | "dynamic_import" | "re_exports"
-        | "re_exports_from" | "use" | "uses_module" | "include" => EdgeKind::Imports,
-        "calls" | "call" | "indirect_call" | "invokes" | "dispatches_to"
-        | "instantiates" | "constructs" => EdgeKind::Calls,
+        "contains" | "defines" | "declares" | "method" | "has" | "member" | "field"
+        | "property" => EdgeKind::Defines,
+        "imports" | "imports_from" | "dynamic_import" | "re_exports" | "re_exports_from"
+        | "use" | "uses_module" | "include" => EdgeKind::Imports,
+        "calls" | "call" | "indirect_call" | "invokes" | "dispatches_to" | "instantiates"
+        | "constructs" => EdgeKind::Calls,
         "inherits" | "extends" | "mixes_in" | "embeds" => EdgeKind::Inherits,
-        "implements" | "implements_interface" | "implements_trait" => {
-            EdgeKind::Implements
-        }
-        "documents" | "rationale_for" | "documented_by" | "doc_ref" => {
-            EdgeKind::Documents
-        }
+        "implements" | "implements_interface" | "implements_trait" => EdgeKind::Implements,
+        "documents" | "rationale_for" | "documented_by" | "doc_ref" => EdgeKind::Documents,
         _ => EdgeKind::References,
     }
 }
@@ -799,8 +762,7 @@ pub fn classify_node(raw: &RawNode) -> NodeKind {
     if !source_base.is_empty()
         && (raw.label == source_base
             || raw.label == raw.source_file
-            || normalize_key(&raw.id)
-                == normalize_key(&raw.source_file))
+            || normalize_key(&raw.id) == normalize_key(&raw.source_file))
     {
         return NodeKind::File;
     }
@@ -817,11 +779,12 @@ fn parse_node_type(raw: &str) -> Option<NodeKind> {
         "class" | "enum" | "object" | "record" | "impl" => Some(NodeKind::Class),
         "struct" | "union" => Some(NodeKind::Struct),
         "trait" | "interface" | "protocol" => Some(NodeKind::Trait),
-        "function" | "func" | "fn" | "callable" | "constructor" | "method"
-        | "arrow_function" => Some(NodeKind::Function),
+        "function" | "func" | "fn" | "callable" | "constructor" | "method" | "arrow_function" => {
+            Some(NodeKind::Function)
+        }
         "method_def" | "member_function" => Some(NodeKind::Method),
-        "variable" | "var" | "constant" | "const" | "field" | "property"
-        | "parameter" | "local" => Some(NodeKind::Variable),
+        "variable" | "var" | "constant" | "const" | "field" | "property" | "parameter"
+        | "local" => Some(NodeKind::Variable),
         "document" | "doc" | "markdown" | "heading" | "section" | "rationale" => {
             Some(NodeKind::Document)
         }
@@ -916,26 +879,26 @@ fn file_stem(path: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
     use crate::arena::{EdgeKind, NodeKind, Provenance};
     use crate::ir::{ExtractionBatch, RawEdge, RawHyperedge, RawNode};
+    use alloc::vec;
 
     fn sample_batch() -> ExtractionBatch {
         let mut batch = ExtractionBatch::new();
         batch.push_node(
+            RawNode::new("src_auth_rs_src_auth_rs", "auth.rs", "code", "src/auth.rs")
+                .with_source_location("L1")
+                .with_type("file"),
+        );
+        batch.push_node(
             RawNode::new(
-                "src_auth_rs_src_auth_rs",
-                "auth.rs",
+                "src_auth_verify_token",
+                "verify_token",
                 "code",
                 "src/auth.rs",
             )
-            .with_source_location("L1")
-            .with_type("file"),
-        );
-        batch.push_node(
-            RawNode::new("src_auth_verify_token", "verify_token", "code", "src/auth.rs")
-                .with_source_location("L10-L20")
-                .with_type("function"),
+            .with_source_location("L10-L20")
+            .with_type("function"),
         );
         batch.push_node(
             RawNode::new("src_api_handle", "handle", "code", "src/api.rs")
@@ -958,8 +921,14 @@ mod tests {
             .with_source_location("L1"),
         );
         batch.push_edge(
-            RawEdge::new("src_api_handle", "verify_token", "calls", "EXTRACTED", "src/api.rs")
-                .with_source_location("L8"),
+            RawEdge::new(
+                "src_api_handle",
+                "verify_token",
+                "calls",
+                "EXTRACTED",
+                "src/api.rs",
+            )
+            .with_source_location("L8"),
         );
         batch.push_edge(
             RawEdge::new(
@@ -1015,15 +984,15 @@ mod tests {
         batch.push_node(RawNode::new("b_fn", "run", "code", "b.rs").with_type("function"));
         batch.push_node(RawNode::new("c_fn1", "dup", "code", "c.rs").with_type("function"));
         batch.push_node(RawNode::new("c_fn2", "dup", "code", "d.rs").with_type("function"));
-        batch.push_edge(
-            RawEdge::new("b_file", "a_file", "imports", "EXTRACTED", "b.rs"),
-        );
-        batch.push_edge(
-            RawEdge::new("b_fn", "helper", "calls", "EXTRACTED", "b.rs"),
-        );
-        batch.push_edge(
-            RawEdge::new("b_fn", "dup", "calls", "EXTRACTED", "b.rs"),
-        );
+        batch.push_edge(RawEdge::new(
+            "b_file",
+            "a_file",
+            "imports",
+            "EXTRACTED",
+            "b.rs",
+        ));
+        batch.push_edge(RawEdge::new("b_fn", "helper", "calls", "EXTRACTED", "b.rs"));
+        batch.push_edge(RawEdge::new("b_fn", "dup", "calls", "EXTRACTED", "b.rs"));
 
         let graph = resolve_batch(&batch);
         let b_fn = graph
@@ -1041,24 +1010,14 @@ mod tests {
 
         let helper_edge = calls
             .iter()
-            .find(|e| {
-                graph
-                    .node(e.dst)
-                    .and_then(|n| graph.resolve(n.label))
-                    == Some("helper")
-            })
+            .find(|e| graph.node(e.dst).and_then(|n| graph.resolve(n.label)) == Some("helper"))
             .unwrap();
         assert_eq!(helper_edge.provenance, Provenance::Inferred);
         assert!(helper_edge.weight >= 0.5 && helper_edge.weight <= 0.85);
 
         let dup_edge = calls
             .iter()
-            .find(|e| {
-                graph
-                    .node(e.dst)
-                    .and_then(|n| graph.resolve(n.label))
-                    == Some("dup")
-            })
+            .find(|e| graph.node(e.dst).and_then(|n| graph.resolve(n.label)) == Some("dup"))
             .unwrap();
         assert_eq!(dup_edge.provenance, Provenance::Ambiguous);
         assert!(dup_edge.weight >= 0.2 && dup_edge.weight <= 0.5);
@@ -1103,6 +1062,9 @@ mod tests {
         assert_eq!(parse_source_location(Some("L12")), (12, 12));
         assert_eq!(parse_source_location(Some("L12-L18")), (12, 18));
         assert_eq!(parse_source_location(None), (0, 0));
-        assert_eq!(normalize_key("Src/Auth::Verify-Token"), "src_auth_verify_token");
+        assert_eq!(
+            normalize_key("Src/Auth::Verify-Token"),
+            "src_auth_verify_token"
+        );
     }
 }

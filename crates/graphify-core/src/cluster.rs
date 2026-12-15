@@ -88,10 +88,7 @@ pub fn cluster_seeded(graph: &mut GraphArena, seed: u64) -> ClusterResult {
 }
 
 /// Run seeded community detection with explicit configuration.
-pub fn cluster_with_config(
-    graph: &mut GraphArena,
-    config: &ClusterConfig,
-) -> ClusterResult {
+pub fn cluster_with_config(graph: &mut GraphArena, config: &ClusterConfig) -> ClusterResult {
     let n = graph.nodes.len();
     let assignments = if n == 0 {
         Vec::new()
@@ -103,7 +100,12 @@ pub fn cluster_with_config(
     let modularity_before = modularity_of(graph, &singleton);
     let modularity_after = modularity_of(graph, &assignments);
 
-    for (node, cid) in graph.nodes.as_mut_slice().iter_mut().zip(assignments.iter()) {
+    for (node, cid) in graph
+        .nodes
+        .as_mut_slice()
+        .iter_mut()
+        .zip(assignments.iter())
+    {
         node.community = *cid;
     }
     graph.seed = config.seed;
@@ -127,20 +129,13 @@ pub fn cluster_with_config(
 }
 
 /// Detect communities with explicit config (alias for [`cluster_with_config`]).
-pub fn detect_communities(
-    graph: &mut GraphArena,
-    config: &ClusterConfig,
-) -> ClusterResult {
+pub fn detect_communities(graph: &mut GraphArena, config: &ClusterConfig) -> ClusterResult {
     cluster_with_config(graph, config)
 }
 
 /// Standard modularity of the communities currently assigned on the graph.
 pub fn modularity(graph: &GraphArena) -> f64 {
-    let partition: Vec<CommunityId> = graph
-        .nodes
-        .iter()
-        .map(|n| n.community)
-        .collect();
+    let partition: Vec<CommunityId> = graph.nodes.iter().map(|n| n.community).collect();
     modularity_of(graph, &partition)
 }
 
@@ -208,11 +203,7 @@ fn modularity_with_resolution(
 }
 
 fn sanitize_weight_f64(weight: f64) -> f64 {
-    if weight == weight
-        && weight != f64::INFINITY
-        && weight != f64::NEG_INFINITY
-        && weight > 0.0
-    {
+    if weight == weight && weight != f64::INFINITY && weight != f64::NEG_INFINITY && weight > 0.0 {
         weight
     } else if weight == 0.0 {
         0.0
@@ -353,8 +344,7 @@ fn louvain_partition(graph: &GraphArena, config: &ClusterConfig) -> Vec<Communit
 
                 let w_old = neighbor_weights.get(&old).copied().unwrap_or(0.0);
                 let mut best_comm = old;
-                let mut best_gain =
-                    w_old - resolution * tot[old] * ki / current.m2;
+                let mut best_gain = w_old - resolution * tot[old] * ki / current.m2;
 
                 // A fresh singleton community has gain 0 (tot = 0).
                 if tot[old] > EPS && 0.0 > best_gain + EPS {
@@ -514,9 +504,7 @@ pub fn label_communities(graph: &GraphArena) -> BTreeMap<CommunityId, String> {
                 Some((best_tok, best_score)) => {
                     if score > *best_score + EPS {
                         true
-                    } else if (score - *best_score) <= EPS
-                        && (*best_score - score) <= EPS
-                    {
+                    } else if (score - *best_score) <= EPS && (*best_score - score) <= EPS {
                         token < best_tok
                     } else {
                         false
@@ -547,9 +535,7 @@ pub fn label_communities(graph: &GraphArena) -> BTreeMap<CommunityId, String> {
 }
 
 /// Alias for [`label_communities`].
-pub fn label_communities_tfidf(
-    graph: &GraphArena,
-) -> BTreeMap<CommunityId, String> {
+pub fn label_communities_tfidf(graph: &GraphArena) -> BTreeMap<CommunityId, String> {
     label_communities(graph)
 }
 
@@ -580,12 +566,49 @@ fn tokenize_into(text: &str, out: &mut Vec<String>) {
 fn is_stopword(token: &str) -> bool {
     matches!(
         token,
-        "a" | "an" | "and" | "as" | "at" | "be" | "by" | "const" | "def"
-            | "enum" | "fn" | "for" | "from" | "get" | "go" | "impl" | "in"
-            | "index" | "is" | "it" | "js" | "let" | "lib" | "main" | "mod"
-            | "new" | "of" | "on" | "or" | "pub" | "py" | "rs" | "self"
-            | "set" | "src" | "struct" | "that" | "the" | "this" | "to"
-            | "trait" | "ts" | "var" | "with"
+        "a" | "an"
+            | "and"
+            | "as"
+            | "at"
+            | "be"
+            | "by"
+            | "const"
+            | "def"
+            | "enum"
+            | "fn"
+            | "for"
+            | "from"
+            | "get"
+            | "go"
+            | "impl"
+            | "in"
+            | "index"
+            | "is"
+            | "it"
+            | "js"
+            | "let"
+            | "lib"
+            | "main"
+            | "mod"
+            | "new"
+            | "of"
+            | "on"
+            | "or"
+            | "pub"
+            | "py"
+            | "rs"
+            | "self"
+            | "set"
+            | "src"
+            | "struct"
+            | "that"
+            | "the"
+            | "this"
+            | "to"
+            | "trait"
+            | "ts"
+            | "var"
+            | "with"
     )
 }
 
@@ -596,12 +619,54 @@ mod tests {
 
     fn build_two_cliques() -> GraphArena {
         let mut g = GraphArena::new();
-        let a1 = g.add_node("auth_login", "auth_login", NodeKind::Function, "src/auth/login.rs", 1, 5);
-        let a2 = g.add_node("auth_logout", "auth_logout", NodeKind::Function, "src/auth/logout.rs", 1, 5);
-        let a3 = g.add_node("auth_verify", "auth_verify", NodeKind::Function, "src/auth/verify.rs", 1, 5);
-        let u1 = g.add_node("ui_render", "ui_render", NodeKind::Function, "src/ui/render.rs", 1, 5);
-        let u2 = g.add_node("ui_click", "ui_click", NodeKind::Function, "src/ui/click.rs", 1, 5);
-        let u3 = g.add_node("ui_layout", "ui_layout", NodeKind::Function, "src/ui/layout.rs", 1, 5);
+        let a1 = g.add_node(
+            "auth_login",
+            "auth_login",
+            NodeKind::Function,
+            "src/auth/login.rs",
+            1,
+            5,
+        );
+        let a2 = g.add_node(
+            "auth_logout",
+            "auth_logout",
+            NodeKind::Function,
+            "src/auth/logout.rs",
+            1,
+            5,
+        );
+        let a3 = g.add_node(
+            "auth_verify",
+            "auth_verify",
+            NodeKind::Function,
+            "src/auth/verify.rs",
+            1,
+            5,
+        );
+        let u1 = g.add_node(
+            "ui_render",
+            "ui_render",
+            NodeKind::Function,
+            "src/ui/render.rs",
+            1,
+            5,
+        );
+        let u2 = g.add_node(
+            "ui_click",
+            "ui_click",
+            NodeKind::Function,
+            "src/ui/click.rs",
+            1,
+            5,
+        );
+        let u3 = g.add_node(
+            "ui_layout",
+            "ui_layout",
+            NodeKind::Function,
+            "src/ui/layout.rs",
+            1,
+            5,
+        );
 
         for (x, y) in [(a1, a2), (a2, a3), (a1, a3), (u1, u2), (u2, u3), (u1, u3)] {
             g.add_edge(x, y, EdgeKind::Calls, Provenance::Extracted, 1.0);
@@ -622,9 +687,18 @@ mod tests {
         assert!(result.modularity_after > result.modularity_before);
         assert!(result.modularity_after > 0.4);
 
-        let auth_comm = g.node(NodeIdForTest::find(&g, "auth_login")).unwrap().community;
-        let auth_comm2 = g.node(NodeIdForTest::find(&g, "auth_verify")).unwrap().community;
-        let ui_comm = g.node(NodeIdForTest::find(&g, "ui_render")).unwrap().community;
+        let auth_comm = g
+            .node(NodeIdForTest::find(&g, "auth_login"))
+            .unwrap()
+            .community;
+        let auth_comm2 = g
+            .node(NodeIdForTest::find(&g, "auth_verify"))
+            .unwrap()
+            .community;
+        let ui_comm = g
+            .node(NodeIdForTest::find(&g, "ui_render"))
+            .unwrap()
+            .community;
         assert_eq!(auth_comm, auth_comm2);
         assert_ne!(auth_comm, ui_comm);
         assert!(!result.labels.is_empty());
@@ -656,8 +730,22 @@ mod tests {
     #[test]
     fn labels_use_tfidf_frequency_tokens() {
         let mut g = GraphArena::new();
-        let a = g.add_node("auth_a", "auth_a", NodeKind::Function, "src/auth/a.rs", 1, 1);
-        let b = g.add_node("auth_b", "auth_b", NodeKind::Function, "src/auth/b.rs", 1, 1);
+        let a = g.add_node(
+            "auth_a",
+            "auth_a",
+            NodeKind::Function,
+            "src/auth/a.rs",
+            1,
+            1,
+        );
+        let b = g.add_node(
+            "auth_b",
+            "auth_b",
+            NodeKind::Function,
+            "src/auth/b.rs",
+            1,
+            1,
+        );
         let c = g.add_node("ui_a", "ui_a", NodeKind::Function, "src/ui/a.rs", 1, 1);
         let d = g.add_node("ui_b", "ui_b", NodeKind::Function, "src/ui/b.rs", 1, 1);
         g.add_edge(a, b, EdgeKind::Calls, Provenance::Extracted, 1.0);
@@ -676,6 +764,9 @@ mod tests {
         let result = cluster(&mut g, 1);
         assert_eq!(result.community_count, 2);
         assert_eq!(result.modularity_after, 0.0);
-        assert_ne!(g.nodes.as_slice()[0].community, g.nodes.as_slice()[1].community);
+        assert_ne!(
+            g.nodes.as_slice()[0].community,
+            g.nodes.as_slice()[1].community
+        );
     }
 }

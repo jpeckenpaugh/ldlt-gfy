@@ -15,8 +15,8 @@ use core::fmt;
 use core::fmt::Write as _;
 
 use crate::arena::{
-    CommunityId, EdgeId, EdgeKind, EdgeRecord, GraphArena, NodeId, NodeKind,
-    NodeRecord, Provenance, StringId,
+    CommunityId, EdgeId, EdgeKind, EdgeRecord, GraphArena, NodeId, NodeKind, NodeRecord,
+    Provenance, StringId,
 };
 
 /// Magic bytes at the start of every `graph.bin` snapshot.
@@ -341,9 +341,7 @@ fn decode_sections(
     for index in 0..string_count {
         let len = read_u32(strings_bytes, cursor)? as usize;
         cursor += 4;
-        let end = cursor
-            .checked_add(len)
-            .ok_or(CodecError::UnexpectedEof)?;
+        let end = cursor.checked_add(len).ok_or(CodecError::UnexpectedEof)?;
         if end > strings_bytes.len() {
             return Err(CodecError::UnexpectedEof);
         }
@@ -364,9 +362,7 @@ fn decode_sections(
         let cid = read_u32(labels_bytes, cursor)?;
         let len = read_u32(labels_bytes, cursor + 4)? as usize;
         cursor += 8;
-        let end = cursor
-            .checked_add(len)
-            .ok_or(CodecError::UnexpectedEof)?;
+        let end = cursor.checked_add(len).ok_or(CodecError::UnexpectedEof)?;
         if end > labels_bytes.len() {
             return Err(CodecError::UnexpectedEof);
         }
@@ -466,8 +462,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, CodecError> {
     let end = offset.checked_add(8).ok_or(CodecError::UnexpectedEof)?;
     let slice = bytes.get(offset..end).ok_or(CodecError::UnexpectedEof)?;
     Ok(u64::from_le_bytes([
-        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6],
-        slice[7],
+        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
     ]))
 }
 
@@ -736,9 +731,7 @@ fn push_json_string(out: &mut String, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arena::{
-        CommunityId, EdgeKind, GraphArena, NodeKind, Provenance,
-    };
+    use crate::arena::{CommunityId, EdgeKind, GraphArena, NodeKind, Provenance};
 
     fn sample_graph() -> GraphArena {
         let mut g = GraphArena::with_capacity(4, 4, 16);
@@ -773,8 +766,7 @@ mod tests {
         g.seed = 0xDEAD_BEEF_u64;
         g.community_labels
             .insert(CommunityId(0), "auth".to_string());
-        g.community_labels
-            .insert(CommunityId(1), "api".to_string());
+        g.community_labels.insert(CommunityId(1), "api".to_string());
         g
     }
 
@@ -809,8 +801,14 @@ mod tests {
         let bytes = encode(&g);
         let mut bad_magic = bytes.clone();
         bad_magic[0] = b'X';
-        assert_eq!(SnapshotView::parse(&bad_magic).unwrap_err(), CodecError::InvalidMagic);
-        assert_eq!(decode(&bytes[..HEADER_LEN - 1]).unwrap_err(), CodecError::UnexpectedEof);
+        assert_eq!(
+            SnapshotView::parse(&bad_magic).unwrap_err(),
+            CodecError::InvalidMagic
+        );
+        assert_eq!(
+            decode(&bytes[..HEADER_LEN - 1]).unwrap_err(),
+            CodecError::UnexpectedEof
+        );
         let mut bad_version = bytes.clone();
         bad_version[8..12].copy_from_slice(&99u32.to_le_bytes());
         assert_eq!(
@@ -824,7 +822,10 @@ mod tests {
         ));
         let mut trailing = bytes.clone();
         trailing.push(0);
-        assert_eq!(SnapshotView::parse(&trailing).unwrap_err(), CodecError::TrailingBytes);
+        assert_eq!(
+            SnapshotView::parse(&trailing).unwrap_err(),
+            CodecError::TrailingBytes
+        );
     }
 
     #[test]

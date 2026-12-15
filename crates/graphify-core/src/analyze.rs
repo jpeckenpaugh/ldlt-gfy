@@ -9,9 +9,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::arena::{
-    CommunityId, EdgeId, GraphArena, NodeId, NodeKind, Provenance,
-};
+use crate::arena::{CommunityId, EdgeId, GraphArena, NodeId, NodeKind, Provenance};
 
 /// A high-degree node (god node) ranked by total incident degree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,10 +84,7 @@ pub fn god_nodes(graph: &GraphArena, top_k: usize) -> Vec<GodNode> {
         .iter()
         .map(|n| (n.id, n.degree_in + n.degree_out, n.degree_in, n.degree_out))
         .collect();
-    ranked.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     ranked.truncate(top_k);
     ranked
         .into_iter()
@@ -205,8 +200,16 @@ fn collect_bridge_edges(graph: &GraphArena) -> Vec<BridgeEdge> {
         };
         let cross_file = src.file_path != dst.file_path;
         let file_factor = if cross_file { 1.25 } else { 1.0 };
-        let src_size = community_sizes.get(&src.community).copied().unwrap_or(1).max(1);
-        let dst_size = community_sizes.get(&dst.community).copied().unwrap_or(1).max(1);
+        let src_size = community_sizes
+            .get(&src.community)
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        let dst_size = community_sizes
+            .get(&dst.community)
+            .copied()
+            .unwrap_or(1)
+            .max(1);
         let rarity = 1.0 + 1.0 / (src_size.min(dst_size) as f32);
         let surprise_score = weight.max(0.01) * provenance_factor * file_factor * rarity;
         out.push(BridgeEdge {

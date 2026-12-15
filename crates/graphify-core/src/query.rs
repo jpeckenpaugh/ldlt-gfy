@@ -11,9 +11,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
 
-use crate::arena::{
-    CommunityId, EdgeId, EdgeKind, GraphArena, NodeId, NodeKind, Provenance,
-};
+use crate::arena::{CommunityId, EdgeId, EdgeKind, GraphArena, NodeId, NodeKind, Provenance};
 
 /// Selector accepted by query helpers such as [`path`] and [`explain`].
 ///
@@ -92,7 +90,8 @@ fn find_node_by_text(graph: &GraphArena, text: &str) -> Option<NodeId> {
                 key.rsplit_once("::")
                     .map(|(_, s)| s == needle)
                     .unwrap_or(false)
-                    || key.rsplit_once('#')
+                    || key
+                        .rsplit_once('#')
                         .map(|(_, s)| s == needle)
                         .unwrap_or(false)
             })
@@ -120,12 +119,10 @@ fn find_node_by_text(graph: &GraphArena, text: &str) -> Option<NodeId> {
         return Some(matches[0]);
     }
     if matches.len() > 1 {
-        return matches
-            .into_iter()
-            .max_by_key(|id| {
-                let n = graph.node(*id).unwrap();
-                (n.degree_in + n.degree_out, core::cmp::Reverse(id.0))
-            });
+        return matches.into_iter().max_by_key(|id| {
+            let n = graph.node(*id).unwrap();
+            (n.degree_in + n.degree_out, core::cmp::Reverse(id.0))
+        });
     }
     // Substring fallback (label first, then key), preferring highest degree.
     let lower_needle = needle.to_lowercase();
@@ -143,11 +140,7 @@ fn find_node_by_text(graph: &GraphArena, text: &str) -> Option<NodeId> {
         .map(|(_, id)| id)
 }
 
-fn best_label_match(
-    graph: &GraphArena,
-    needle: &str,
-    case_sensitive: bool,
-) -> Option<NodeId> {
+fn best_label_match(graph: &GraphArena, needle: &str, case_sensitive: bool) -> Option<NodeId> {
     let mut matches: Vec<NodeId> = Vec::new();
     for node in graph.nodes.iter() {
         let label = graph.resolve(node.label).unwrap_or("");
@@ -160,12 +153,10 @@ fn best_label_match(
             matches.push(node.id);
         }
     }
-    matches
-        .into_iter()
-        .max_by_key(|id| {
-            let n = graph.node(*id).unwrap();
-            (n.degree_in + n.degree_out, core::cmp::Reverse(id.0))
-        })
+    matches.into_iter().max_by_key(|id| {
+        let n = graph.node(*id).unwrap();
+        (n.degree_in + n.degree_out, core::cmp::Reverse(id.0))
+    })
 }
 
 fn normalize_text(value: &str) -> String {
@@ -231,32 +222,17 @@ impl QueryResult {
 ///
 /// Uses BFS by default. `budget` is an approximate token budget; each node
 /// costs at least one token (more for multi-word labels).
-pub fn query(
-    graph: &GraphArena,
-    term: &str,
-    depth: usize,
-    budget: usize,
-) -> QueryResult {
+pub fn query(graph: &GraphArena, term: &str, depth: usize, budget: usize) -> QueryResult {
     query_with_mode(graph, term, depth, budget, TraversalMode::Bfs)
 }
 
 /// BFS neighborhood expansion.
-pub fn query_bfs(
-    graph: &GraphArena,
-    term: &str,
-    depth: usize,
-    budget: usize,
-) -> QueryResult {
+pub fn query_bfs(graph: &GraphArena, term: &str, depth: usize, budget: usize) -> QueryResult {
     query_with_mode(graph, term, depth, budget, TraversalMode::Bfs)
 }
 
 /// DFS neighborhood expansion.
-pub fn query_dfs(
-    graph: &GraphArena,
-    term: &str,
-    depth: usize,
-    budget: usize,
-) -> QueryResult {
+pub fn query_dfs(graph: &GraphArena, term: &str, depth: usize, budget: usize) -> QueryResult {
     query_with_mode(graph, term, depth, budget, TraversalMode::Dfs)
 }
 
@@ -456,9 +432,7 @@ fn matching_seeds(graph: &GraphArena, term: &str) -> Vec<(NodeId, i64)> {
 
 fn node_token_cost(graph: &GraphArena, node: NodeId) -> usize {
     let record = graph.node(node);
-    let label = record
-        .and_then(|n| graph.resolve(n.label))
-        .unwrap_or("");
+    let label = record.and_then(|n| graph.resolve(n.label)).unwrap_or("");
     label.split_whitespace().count().max(1)
 }
 
@@ -792,27 +766,18 @@ impl fmt::Display for ExplainResult {
 }
 
 /// Alias for [`explain`].
-pub fn explain_node<S: NodeSelector>(
-    graph: &GraphArena,
-    selector: S,
-) -> Option<ExplainResult> {
+pub fn explain_node<S: NodeSelector>(graph: &GraphArena, selector: S) -> Option<ExplainResult> {
     explain(graph, selector)
 }
 
 /// Summarize a node's identity, community, degree, and immediate connections.
-pub fn explain<S: NodeSelector>(
-    graph: &GraphArena,
-    selector: S,
-) -> Option<ExplainResult> {
+pub fn explain<S: NodeSelector>(graph: &GraphArena, selector: S) -> Option<ExplainResult> {
     let node_id = selector.select_node(graph)?;
     let node = graph.node(node_id)?;
     let key = graph.resolve(node.key).unwrap_or("").into();
     let label = graph.resolve(node.label).unwrap_or("").into();
     let file_path: String = graph.resolve(node.file_path).unwrap_or("").into();
-    let community_name = graph
-        .community_labels
-        .get(&node.community)
-        .cloned();
+    let community_name = graph.community_labels.get(&node.community).cloned();
 
     let mut connections = Vec::new();
     for edge in graph.edges.iter() {
@@ -959,10 +924,8 @@ mod tests {
         g.nodes.as_mut_slice()[1].community = CommunityId(1);
         g.nodes.as_mut_slice()[2].community = CommunityId(2);
         g.nodes.as_mut_slice()[3].community = CommunityId(2);
-        g.community_labels
-            .insert(CommunityId(1), "auth".into());
-        g.community_labels
-            .insert(CommunityId(2), "data".into());
+        g.community_labels.insert(CommunityId(1), "auth".into());
+        g.community_labels.insert(CommunityId(2), "data".into());
         (g, auth, mw, api, db)
     }
 
@@ -1042,7 +1005,10 @@ mod tests {
         assert_eq!(info.community, CommunityId(1));
         assert_eq!(info.community_name.as_deref(), Some("auth"));
         assert_eq!(info.connections.len(), 2);
-        assert!(info.connections.iter().any(|c| c.neighbor == mw && c.direction == ConnectionDirection::Outgoing));
+        assert!(info
+            .connections
+            .iter()
+            .any(|c| c.neighbor == mw && c.direction == ConnectionDirection::Outgoing));
         assert!(info.summary.contains("auth_login"));
         assert!(info.summary.contains("Degree: 2"));
         let by_key = explain(&g, "src_api_handler").unwrap();
