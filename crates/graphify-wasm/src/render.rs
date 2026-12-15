@@ -1,0 +1,610 @@
+//! Force-directed layout stepper and rgba8888 software framebuffer renderer.
+//!
+//! The renderer is intentionally dependency-free: it draws directly into an
+//! owned `Vec<u8>` framebuffer that the WASM host can hand to
+//! `ImageData`/WebGL2 as raw bytes. All coordinates are in device pixels and
+//! the layout uses world-space coordinates centered near the origin.
+
+use graphify_core::arena::{EdgeRecord, GraphArena, NodeId, Provenance};
+
+/// Deterministic force-directed layout state.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    positions: Vec<[f32; 2]>,
+    iterations: u32,
+}
+
+impl Layout {
+    /// Create a layout seeded deterministically for `node_count` nodes.
+    pub fn new(node_count: usize) -> Self {
+        let mut layout = Self {
+            positions: Vec::with_capacity(node_count),
+            iterations: 0,
+        };
+        layout.reset(node_count);
+        layout
+    }
+
+    /// Reset positions to a deterministic golden-angle spiral.
+    pub fn reset(&mut self, node_count: usize) {
+        self.positions.clear();
+        self.positions.reserve(node_count);
+        self.iterations = 0;
+        let n = node_count.max(1) as f32;
+        let outer = 80.0 + n.sqrt() * 26.0;
+        let golden_angle = 2.399_963_2_f32;
+        for i in 0..node_count {
+            let t = i as f32 + 0.5;
+            let radius = outer * (t / n).sqrt();
+            let angle = t * golden_angle;
+            self.positions
+                .push([angle.cos() * radius, angle.sin() * radius]);
+        }
+    }
+
+    /// Ensure the layout matches `node_count`, resetting if the count changed.
+    pub fn ensure_size(&mut self, node_count: usize) {
+        if self.positions.len() != node_count {
+            self.reset(node_count);
+        }
+    }
+
+    /// Advance the simulation by up to `steps` iterations.
+    pub fn step(&mut self, edges: &[EdgeRecord], steps: u32) {
+        let n = self.positions.len();
+        if n == 0 || steps == 0 {
+            return;
+        }
+        let n_f = n as f32;
+        // Ideal edge length / repulsion constant (Fruchterman-Reingold style).
+        let k = 55.0 + n_f.sqrt() * 4.0;
+        let k_sq = k * k;
+
+        for _ in 0..steps {
+            let mut disp = vec![[0.0_f32; 2]; n];
+
+            // Pairwise repulsion.
+            for i in 0..n {
+                let pi = self.positions[i];
+                for j in (i + 1)..n {
+                    let pj = self.positions[j];
+                    let mut dx = pi[0] - pj[0];
+                    let mut dy = pi[1] - pj[1];
+                    let mut dist_sq = dx * dx + dy * dy;
+                    if dist_sq < 1.0e-4 {
+                        // Deterministic tiny separation for coincident nodes.
+                        let jitter = ((i * 31 + j * 17) % 13) as f32 * 0.01 + 0.01;
+                        dx = if (i + j) % 2 == 0 { jitter } else { -jitter };
+                        dy = if (i * 3 + j) % 2 == 0 {
+                            jitter
+                        } else {
+                            -jitter
+                        };
+                        dist_sq = dx * dx + dy * dy;
+                    }
+                    let dist = dist_sq.sqrt();
+                    let force = k_sq / dist;
+                    let fx = dx / dist * force;
+                    let fy = dy / dist * force;
+                    disp[i][0] += fx;
+                    disp[i][1] += fy;
+                    disp[j][0] -= fx;
+                    disp[j][1] -= fy;
+                }
+            }
+
+            // Edge attraction.
+            for edge in edges {
+                let u = edge.src.index();
+                let v = edge.dst.index();
+                if u >= n || v >= n || u == v {
+                    continue;
+                }
+                let dx = self.positions[v][0] - self.positions[u][0];
+                let dy = self.positions[v][1] - self.positions[u][1];
+                let dist = (dx * dx + dy * dy).sqrt().max(0.01);
+                let weight = if edge.weight.is_finite() {
+                    edge.weight.clamp(0.2, 1.5)
+                } else {
+                    1.0
+                };
+                let force = (dist * dist) / k * weight;
+                let fx = dx / dist * force;
+                let fy = dy / dist * force;
+                disp[u][0] += fx;
+                disp[u][1] += fy;
+                disp[v][0] -= fx;
+                disp[v][1] -= fy;
+            }
+
+            // Gentle central gravity plus a cooling schedule.
+            let temperature = (12.0 / (1.0 + self.iterations as f32 * 0.008)).max(0.35);
+            for i in 0..n {
+                let px = self.positions[i][0];
+                let py = self.positions[i][1];
+                disp[i][0] -= px * 0.03;
+                disp[i][1] -= py * 0.03;
+
+                let dx = disp[i][0];
+                let dy = disp[i][1];
+                let len = (dx * dx + dy * dy).sqrt();
+                if len > 1.0e-6 {
+                    let step = len.min(temperature);
+                    self.positions[i][0] += dx / len * step;
+                    self.positions[i][1] += dy / len * step;
+                }
+                if !self.positions[i][0].is_finite() {
+                    self.positions[i][0] = 0.0;
+                }
+                if !self.positions[i][1].is_finite() {
+                    self.positions[i][1] = 0.0;
+                }
+            }
+            self.iterations = self.iterations.saturating_add(1);
+        }
+    }
+
+    /// Current world-space positions.
+    pub fn positions(&self) -> &[[f32; 2]] {
+        &self.positions
+    }
+
+    /// Number of completed layout iterations.
+    pub fn iterations(&self) -> u32 {
+        self.iterations
+    }
+}
+
+const BACKGROUND: [u8; 4] = [13, 16, 23, 255];
+
+const COMMUNITY_PALETTE: [[u8; 3]; 12] = [
+    [76, 154, 255],
+    [255, 107, 107],
+    [90, 209, 150],
+    [255, 196, 87],
+    [186, 128, 255],
+    [72, 209, 204],
+    [255, 143, 177],
+    [163, 209, 86],
+    [255, 156, 74],
+    [125, 166, 255],
+    [214, 139, 255],
+    [94, 201, 163],
+];
+
+/// Color for a community ID.
+pub fn community_color(community: u32) -> [u8; 3] {
+    COMMUNITY_PALETTE[(community as usize) % COMMUNITY_PALETTE.len()]
+}
+
+/// Software rgba8888 framebuffer renderer.
+#[derive(Debug, Default)]
+pub struct Renderer {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl Renderer {
+    /// Create an empty renderer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Current framebuffer width.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Current framebuffer height.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Borrow the raw rgba8888 bytes.
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    /// Pointer to the raw rgba8888 bytes.
+    pub fn as_ptr(&self) -> *const u8 {
+        self.pixels.as_ptr()
+    }
+
+    fn prepare(&mut self, width: u32, height: u32) -> bool {
+        let Some(pixel_count) = (width as usize).checked_mul(height as usize) else {
+            return false;
+        };
+        let Some(byte_count) = pixel_count.checked_mul(4) else {
+            return false;
+        };
+        if byte_count > 256 * 1024 * 1024 {
+            return false;
+        }
+        self.width = width;
+        self.height = height;
+        self.pixels.clear();
+        self.pixels.resize(byte_count, 0);
+        for pixel in self.pixels.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&BACKGROUND);
+        }
+        true
+    }
+
+    /// Render the graph into the internal framebuffer and return its bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        graph: &GraphArena,
+        layout: &Layout,
+        width: u32,
+        height: u32,
+        zoom: f32,
+        pan_x: f32,
+        pan_y: f32,
+        selected: Option<NodeId>,
+    ) -> &[u8] {
+        if width == 0 || height == 0 || !self.prepare(width, height) {
+            self.pixels.clear();
+            return &self.pixels;
+        }
+
+        let positions = layout.positions();
+        let n = positions.len().min(graph.nodes.len());
+        if n == 0 {
+            return &self.pixels;
+        }
+
+        // Fit the world-space bounding box into the viewport, then apply the
+        // caller's zoom and pan (pan is in device pixels).
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for pos in &positions[..n] {
+            min_x = min_x.min(pos[0]);
+            max_x = max_x.max(pos[0]);
+            min_y = min_y.min(pos[1]);
+            max_y = max_y.max(pos[1]);
+        }
+        let center_x = (min_x + max_x) * 0.5;
+        let center_y = (min_y + max_y) * 0.5;
+        let half_w = ((max_x - min_x) * 0.5).max(1.0);
+        let half_h = ((max_y - min_y) * 0.5).max(1.0);
+        let fit = (width as f32 / (2.0 * half_w)).min(height as f32 / (2.0 * half_h)) * 0.88;
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
+        let pan_x = if pan_x.is_finite() { pan_x } else { 0.0 };
+        let pan_y = if pan_y.is_finite() { pan_y } else { 0.0 };
+        let scale = fit.max(1.0e-6) * zoom;
+        let screen_cx = width as f32 * 0.5 + pan_x;
+        let screen_cy = height as f32 * 0.5 + pan_y;
+
+        let mut projected: Vec<[f32; 2]> = Vec::with_capacity(n);
+        for pos in &positions[..n] {
+            projected.push([
+                screen_cx + (pos[0] - center_x) * scale,
+                screen_cy + (pos[1] - center_y) * scale,
+            ]);
+        }
+
+        let pixels = &mut self.pixels;
+        // Edges first so nodes sit on top.
+        for edge in graph.edges.as_slice() {
+            let u = edge.src.index();
+            let v = edge.dst.index();
+            if u >= n || v >= n || u == v {
+                continue;
+            }
+            let touches_selected = selected == Some(edge.src) || selected == Some(edge.dst);
+            let (color, thickness) = if touches_selected {
+                ([255, 214, 102, 255], 3)
+            } else {
+                let color = match edge.provenance {
+                    Provenance::Extracted => [92, 112, 145, 175],
+                    Provenance::Inferred => [124, 104, 160, 140],
+                    Provenance::Ambiguous => [150, 106, 94, 120],
+                };
+                (color, 1)
+            };
+            let a = projected[u];
+            let b = projected[v];
+            draw_line(
+                pixels, width, height, a[0], a[1], b[0], b[1], color, thickness,
+            );
+        }
+
+        // Nodes colored by community.
+        for idx in 0..n {
+            let Some(node) = graph.nodes.as_slice().get(idx) else {
+                continue;
+            };
+            let p = projected[idx];
+            let degree = node.degree_in.saturating_add(node.degree_out) as f32;
+            let radius = (2.6 + degree.sqrt() * 0.95).min(12.0);
+            let rgb = community_color(node.community.0);
+            draw_disc(
+                pixels,
+                width,
+                height,
+                p[0],
+                p[1],
+                radius,
+                [rgb[0], rgb[1], rgb[2], 255],
+            );
+            // Subtle darker rim to separate overlapping nodes.
+            draw_ring(
+                pixels,
+                width,
+                height,
+                p[0],
+                p[1],
+                radius + 0.5,
+                1.0,
+                [10, 12, 18, 180],
+            );
+            if selected == Some(node.id) {
+                draw_ring(
+                    pixels,
+                    width,
+                    height,
+                    p[0],
+                    p[1],
+                    radius + 3.5,
+                    1.8,
+                    [255, 245, 190, 255],
+                );
+            }
+        }
+
+        &self.pixels
+    }
+}
+
+fn blend_pixel(pixels: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 4]) {
+    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let offset = ((y as u32 * width + x as u32) as usize) * 4;
+    let Some(dst) = pixels.get_mut(offset..offset + 4) else {
+        return;
+    };
+    let alpha = color[3] as u32;
+    if alpha == 255 {
+        dst.copy_from_slice(&color);
+    } else if alpha > 0 {
+        let inv = 255 - alpha;
+        for channel in 0..3 {
+            dst[channel] =
+                ((color[channel] as u32 * alpha + dst[channel] as u32 * inv) / 255) as u8;
+        }
+        dst[3] = 255;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_line(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: [u8; 4],
+    thickness: i32,
+) {
+    let Some((cx0, cy0, cx1, cy1)) =
+        clip_segment(x0, y0, x1, y1, width as f32 - 1.0, height as f32 - 1.0)
+    else {
+        return;
+    };
+    let dx = cx1 - cx0;
+    let dy = cy1 - cy0;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
+    let half = thickness.max(1) / 2;
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let x = (cx0 + dx * t).round() as i32;
+        let y = (cy0 + dy * t).round() as i32;
+        for oy in -half..=half {
+            for ox in -half..=half {
+                blend_pixel(pixels, width, height, x + ox, y + oy, color);
+            }
+        }
+    }
+}
+
+fn clip_segment(
+    mut x0: f32,
+    mut y0: f32,
+    mut x1: f32,
+    mut y1: f32,
+    max_x: f32,
+    max_y: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    if !(x0.is_finite()
+        && y0.is_finite()
+        && x1.is_finite()
+        && y1.is_finite()
+        && max_x >= 0.0
+        && max_y >= 0.0)
+    {
+        return None;
+    }
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    let checks = [(-dx, x0), (dx, max_x - x0), (-dy, y0), (dy, max_y - y0)];
+    for (p, q) in checks {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < 0.0 {
+            if r > t1 {
+                return None;
+            }
+            if r > t0 {
+                t0 = r;
+            }
+        } else {
+            if r < t0 {
+                return None;
+            }
+            if r < t1 {
+                t1 = r;
+            }
+        }
+    }
+    let nx0 = x0 + dx * t0;
+    let ny0 = y0 + dy * t0;
+    x0 = x0 + dx * t1;
+    y0 = y0 + dy * t1;
+    x1 = nx0;
+    y1 = ny0;
+    Some((x0, y0, x1, y1))
+}
+
+fn draw_disc(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    color: [u8; 4],
+) {
+    if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let r = radius.max(0.5);
+    let x0 = (cx - r).floor() as i32;
+    let x1 = (cx + r).ceil() as i32;
+    let y0 = (cy - r).floor() as i32;
+    let y1 = (cy + r).ceil() as i32;
+    let r_sq = r * r;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            if dx * dx + dy * dy <= r_sq {
+                blend_pixel(pixels, width, height, x, y, color);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_ring(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    thickness: f32,
+    color: [u8; 4],
+) {
+    if !cx.is_finite() || !cy.is_finite() || !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let outer = radius + thickness;
+    let inner = (radius - thickness).max(0.0);
+    let outer_sq = outer * outer;
+    let inner_sq = inner * inner;
+    let x0 = (cx - outer).floor() as i32;
+    let x1 = (cx + outer).ceil() as i32;
+    let y0 = (cy - outer).floor() as i32;
+    let y1 = (cy + outer).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let d_sq = dx * dx + dy * dy;
+            if d_sq <= outer_sq && d_sq >= inner_sq {
+                blend_pixel(pixels, width, height, x, y, color);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use graphify_core::arena::{EdgeKind, NodeKind};
+
+    fn sample_graph() -> GraphArena {
+        let mut g = GraphArena::new();
+        let a = g.add_node("a", "alpha", NodeKind::Function, "a.rs", 1, 2);
+        let b = g.add_node("b", "beta", NodeKind::Function, "b.rs", 1, 2);
+        let c = g.add_node("c", "gamma", NodeKind::Function, "c.rs", 1, 2);
+        g.add_edge(a, b, EdgeKind::Calls, Provenance::Extracted, 1.0);
+        g.add_edge(b, c, EdgeKind::Calls, Provenance::Inferred, 0.75);
+        g.nodes.as_mut_slice()[0].community = graphify_core::arena::CommunityId(0);
+        g.nodes.as_mut_slice()[1].community = graphify_core::arena::CommunityId(1);
+        g.nodes.as_mut_slice()[2].community = graphify_core::arena::CommunityId(1);
+        g.rebuild_csr();
+        g
+    }
+
+    #[test]
+    fn layout_steps_move_positions_deterministically() {
+        let g = sample_graph();
+        let mut a = Layout::new(g.nodes.len());
+        let mut b = Layout::new(g.nodes.len());
+        assert_eq!(a.positions().len(), 3);
+        let before = a.positions().to_vec();
+        a.step(g.edges.as_slice(), 5);
+        b.step(g.edges.as_slice(), 5);
+        assert_eq!(a.iterations(), 5);
+        assert_eq!(a.positions(), b.positions());
+        assert_ne!(a.positions(), before.as_slice());
+        for pos in a.positions() {
+            assert!(pos[0].is_finite() && pos[1].is_finite());
+        }
+    }
+
+    #[test]
+    fn renderer_draws_background_nodes_edges_and_selection() {
+        let g = sample_graph();
+        let mut layout = Layout::new(g.nodes.len());
+        layout.step(g.edges.as_slice(), 10);
+        let mut renderer = Renderer::new();
+        let plain = renderer
+            .render(&g, &layout, 96, 72, 1.0, 0.0, 0.0, None)
+            .to_vec();
+        assert_eq!(plain.len(), 96 * 72 * 4);
+        let bg_count = plain.chunks_exact(4).filter(|p| *p == BACKGROUND).count();
+        assert!(bg_count < plain.len() / 4, "renderer drew nothing");
+        assert!(plain
+            .chunks_exact(4)
+            .any(|p| p[3] == 255 && p[0] > 40 && p[1] > 40));
+
+        let selected = renderer
+            .render(&g, &layout, 96, 72, 1.0, 0.0, 0.0, Some(NodeId(0)))
+            .to_vec();
+        assert_eq!(selected.len(), plain.len());
+        assert_ne!(plain, selected, "selection highlight must change pixels");
+    }
+
+    #[test]
+    fn renderer_handles_empty_and_zero_sizes() {
+        let g = sample_graph();
+        let layout = Layout::new(g.nodes.len());
+        let mut renderer = Renderer::new();
+        assert!(renderer
+            .render(&g, &layout, 0, 10, 1.0, 0.0, 0.0, None)
+            .is_empty());
+        assert!(renderer
+            .render(&g, &layout, 10, 0, 1.0, 0.0, 0.0, None)
+            .is_empty());
+    }
+}

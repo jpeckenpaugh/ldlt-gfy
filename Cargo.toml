@@ -4,4 +4,5 @@ members = [
     "crates/graphify-core",
     "crates/graphify-parse",
     "crates/graphify-cli",
+    "crates/graphify-wasm",
 ]
