@@ -8,8 +8,10 @@ pub mod languages;
 
 use graphify_core::ir::ExtractionBatch;
 use languages::{
-    BashExtractor, CCppExtractor, CSharpExtractor, GoExtractor, JavaExtractor, MarkdownExtractor,
-    PhpExtractor, PythonExtractor, RubyExtractor, RustExtractor, TsJsExtractor,
+    BashExtractor, CCppExtractor, CSharpExtractor, ElixirExtractor, GoExtractor, HaskellExtractor,
+    HtmlExtractor, JavaExtractor, JsonExtractor, LuaExtractor, MarkdownExtractor, OcamlExtractor,
+    PhpExtractor, PythonExtractor, RubyExtractor, RustExtractor, ScalaExtractor, SqlExtractor,
+    SwiftExtractor, TsJsExtractor, ZigExtractor,
 };
 
 pub use languages::Extractor;
@@ -25,6 +27,16 @@ static RUBY_EXTRACTOR: RubyExtractor = RubyExtractor;
 static PHP_EXTRACTOR: PhpExtractor = PhpExtractor;
 static BASH_EXTRACTOR: BashExtractor = BashExtractor;
 static MARKDOWN_EXTRACTOR: MarkdownExtractor = MarkdownExtractor;
+static SWIFT_EXTRACTOR: SwiftExtractor = SwiftExtractor;
+static SCALA_EXTRACTOR: ScalaExtractor = ScalaExtractor;
+static LUA_EXTRACTOR: LuaExtractor = LuaExtractor;
+static ELIXIR_EXTRACTOR: ElixirExtractor = ElixirExtractor;
+static HASKELL_EXTRACTOR: HaskellExtractor = HaskellExtractor;
+static OCAML_EXTRACTOR: OcamlExtractor = OcamlExtractor;
+static ZIG_EXTRACTOR: ZigExtractor = ZigExtractor;
+static SQL_EXTRACTOR: SqlExtractor = SqlExtractor;
+static JSON_EXTRACTOR: JsonExtractor = JsonExtractor;
+static HTML_EXTRACTOR: HtmlExtractor = HtmlExtractor;
 
 /// Registered extractors in deterministic dispatch order.
 pub static EXTRACTORS: &[&dyn Extractor] = &[
@@ -39,6 +51,16 @@ pub static EXTRACTORS: &[&dyn Extractor] = &[
     &PHP_EXTRACTOR,
     &BASH_EXTRACTOR,
     &MARKDOWN_EXTRACTOR,
+    &SWIFT_EXTRACTOR,
+    &SCALA_EXTRACTOR,
+    &LUA_EXTRACTOR,
+    &ELIXIR_EXTRACTOR,
+    &HASKELL_EXTRACTOR,
+    &OCAML_EXTRACTOR,
+    &ZIG_EXTRACTOR,
+    &SQL_EXTRACTOR,
+    &JSON_EXTRACTOR,
+    &HTML_EXTRACTOR,
 ];
 
 /// Return the lowercase extension (without dot) of a POSIX path, if any.
@@ -112,10 +134,23 @@ mod tests {
         assert_eq!(language_for_path("src/main.cpp"), Some("c_cpp"));
         assert_eq!(language_for_path("src/App.java"), Some("java"));
         assert_eq!(language_for_path("docs/README.md"), Some("markdown"));
+        assert_eq!(language_for_path("Sources/App.swift"), Some("swift"));
+        assert_eq!(language_for_path("src/Main.scala"), Some("scala"));
+        assert_eq!(language_for_path("scripts/app.lua"), Some("lua"));
+        assert_eq!(language_for_path("lib/app.ex"), Some("elixir"));
+        assert_eq!(language_for_path("test/app_test.exs"), Some("elixir"));
+        assert_eq!(language_for_path("src/Main.hs"), Some("haskell"));
+        assert_eq!(language_for_path("lib/main.ml"), Some("ocaml"));
+        assert_eq!(language_for_path("lib/main.mli"), Some("ocaml"));
+        assert_eq!(language_for_path("src/main.zig"), Some("zig"));
+        assert_eq!(language_for_path("db/schema.sql"), Some("sql"));
+        assert_eq!(language_for_path("data.json"), Some("json"));
+        assert_eq!(language_for_path("web/index.html"), Some("html"));
+        assert_eq!(language_for_path("web/index.htm"), Some("html"));
         assert_eq!(language_for_path("README"), None);
-        assert_eq!(language_for_path("data.json"), None);
-        assert!(!supports_path("data.json"));
-        assert!(try_extract_file("data.json", "{}").is_none());
+        assert_eq!(language_for_path("data.unknown"), None);
+        assert!(!supports_path("data.unknown"));
+        assert!(try_extract_file("data.unknown", "{}").is_none());
     }
 
     #[test]
