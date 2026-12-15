@@ -10,7 +10,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::arena::{EdgeKind, GraphArena, NodeId, NodeKind, Provenance};
+use crate::arena::{EdgeId, EdgeKind, GraphArena, NodeId, NodeKind, Provenance};
 use crate::ir::{ExtractionBatch, RawEdge, RawNode};
 
 /// Summary counters returned by [`resolve_into`] / [`resolve_batch`].
@@ -84,20 +84,40 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
     // Build a per-source-file import context from import-like raw edges.
     let imports = build_import_context(graph, batch, &index);
 
-    // Pass 2: synthesize edges with provenance/weight resolution.
-    let mut edge_index: BTreeMap<(u32, u32, u8), u32> = BTreeMap::new();
+    // Pass 2: synthesize edges with provenance/weight resolution in deterministic
+    // (source, target, relation) order, matching build_from_json's undirected
+    // pair-collapse and external-stub semantics.
+    let mut edge_index: BTreeMap<(u32, u32), EdgeMeta> = BTreeMap::new();
     for existing in graph.edges.iter() {
+        let pair = undirected_pair(existing.src, existing.dst);
         edge_index.insert(
-            (
-                existing.src.0,
-                existing.dst.0,
-                edge_kind_rank(existing.relation) as u8,
-            ),
-            existing.id.0,
+            pair,
+            EdgeMeta {
+                id: existing.id,
+                raw_relation: existing.relation.as_str().to_string(),
+                is_ast: false,
+                has_source_location: false,
+                confidence_score: Some(existing.weight),
+            },
         );
     }
 
-    for raw_edge in &batch.edges {
+    let mut edge_order: Vec<usize> = (0..batch.edges.len()).collect();
+    edge_order.sort_by(|&a, &b| {
+        let ea = &batch.edges[a];
+        let eb = &batch.edges[b];
+        ea.source
+            .cmp(&eb.source)
+            .then_with(|| ea.target.cmp(&eb.target))
+            .then_with(|| ea.relation.cmp(&eb.relation))
+            .then_with(|| a.cmp(&b))
+    });
+
+    for edge_idx in edge_order {
+        let raw_edge = &batch.edges[edge_idx];
+        let raw_rel_lower = raw_edge.relation.trim().to_ascii_lowercase();
+        let is_stub_rel = is_external_stub_relation(&raw_rel_lower);
+
         let source_file = if raw_edge.source_file.is_empty() {
             index
                 .exact
@@ -117,40 +137,163 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
         };
 
         let imported = imports.get(&source_file);
-        let Some(dst_res) =
-            resolve_endpoint(graph, &index, &raw_edge.target, &source_file, imported)
-        else {
+        let dst_res = if is_stub_rel {
+            if let Some(res) = resolve_import_target(&index, &raw_edge.target) {
+                res
+            } else {
+                let stub_key = raw_edge.target.trim();
+                if stub_key.is_empty() {
+                    report.edges_skipped += 1;
+                    continue;
+                }
+                let stub_id = graph.add_node(stub_key, stub_key, NodeKind::Concept, "", 0, 0);
+                index.insert_external_stub(stub_id, stub_key);
+                report.nodes_added += 1;
+                EndpointResolution {
+                    node: stub_id,
+                    exact: true,
+                    ambiguous: false,
+                }
+            }
+        } else {
+            let Some(res) =
+                resolve_endpoint(graph, &index, &raw_edge.target, &source_file, imported)
+            else {
+                report.edges_skipped += 1;
+                continue;
+            };
+            res
+        };
+
+        // Drop cross-language phantom edges (mirrors build_from_json).
+        if is_cross_language_phantom(graph, src_res.node, dst_res.node, &raw_rel_lower, raw_edge) {
             report.edges_skipped += 1;
             continue;
-        };
+        }
+
+        // Drop file-level self-imports / self-re-exports (mirrors build_from_json).
+        if src_res.node == dst_res.node && is_stub_rel {
+            report.edges_skipped += 1;
+            continue;
+        }
 
         let relation = map_relation(&raw_edge.relation);
         let declared = Provenance::from_str(raw_edge.confidence.trim());
         let provenance = decide_provenance(declared, &src_res, &dst_res);
         let weight = resolve_weight(raw_edge, provenance);
+        let incoming_is_ast = raw_edge
+            .origin
+            .as_deref()
+            .map(|o| o.eq_ignore_ascii_case("ast"))
+            .unwrap_or(false);
+        let incoming_has_loc = raw_edge
+            .source_location
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let incoming_score = raw_edge
+            .confidence_score
+            .filter(|w| is_finite_f32(*w) && *w >= 0.0);
 
-        let key = (
-            src_res.node.0,
-            dst_res.node.0,
-            edge_kind_rank(relation) as u8,
-        );
-        if let Some(&existing_raw_id) = edge_index.get(&key) {
-            let existing_id = crate::arena::EdgeId(existing_raw_id);
-            if let Some(existing) = graph.edges.get_mut(existing_id) {
+        let pair = undirected_pair(src_res.node, dst_res.node);
+        if let Some(existing_meta) = edge_index.get_mut(&pair) {
+            let existing_id = existing_meta.id;
+            let (old_src, old_dst, old_prov) = match graph.edge(existing_id) {
+                Some(e) => (e.src, e.dst, e.provenance),
+                None => {
+                    report.edges_merged += 1;
+                    continue;
+                }
+            };
+            let reverse = old_src == dst_res.node && old_dst == src_res.node;
+
+            // Undirected collapse rules matching build_from_json:
+            // 1. Reverse same-relation duplicate: first-seen direction wins.
+            if reverse && existing_meta.raw_relation == raw_rel_lower {
+                report.edges_merged += 1;
+                continue;
+            }
+            // 2. Reverse structural member (`method`/`contains`) beats member usage.
+            if reverse
+                && is_structural_member_relation(&existing_meta.raw_relation)
+                && is_member_usage_relation(&raw_rel_lower)
+            {
+                report.edges_merged += 1;
+                continue;
+            }
+            // 3. Generic relation never downgrades a specific relation.
+            if is_generic_relation(&raw_rel_lower)
+                && !is_generic_relation(&existing_meta.raw_relation)
+            {
+                report.edges_merged += 1;
+                continue;
+            }
+            // 4. Same raw relation (same direction): higher provenance, AST, location, score.
+            let should_replace = if existing_meta.raw_relation == raw_rel_lower {
+                let rank_old = provenance_rank(old_prov);
                 let rank_new = provenance_rank(provenance);
-                let rank_old = provenance_rank(existing.provenance);
-                if rank_new > rank_old || (rank_new == rank_old && weight > existing.weight) {
+                if rank_old > rank_new {
+                    false
+                } else if rank_old < rank_new {
+                    true
+                } else if existing_meta.is_ast != incoming_is_ast {
+                    incoming_is_ast
+                } else if existing_meta.has_source_location && !incoming_has_loc {
+                    false
+                } else if let (Some(os), Some(ns)) =
+                    (existing_meta.confidence_score, incoming_score)
+                {
+                    ns >= os
+                } else {
+                    true
+                }
+            } else {
+                // Different non-generic relations: later edge in sorted order replaces.
+                true
+            };
+
+            if should_replace {
+                if old_src != src_res.node || old_dst != dst_res.node {
+                    if let Some(n) = graph.nodes.get_mut(old_src) {
+                        n.degree_out = n.degree_out.saturating_sub(1);
+                    }
+                    if let Some(n) = graph.nodes.get_mut(old_dst) {
+                        n.degree_in = n.degree_in.saturating_sub(1);
+                    }
+                    if let Some(n) = graph.nodes.get_mut(src_res.node) {
+                        n.degree_out = n.degree_out.saturating_add(1);
+                    }
+                    if let Some(n) = graph.nodes.get_mut(dst_res.node) {
+                        n.degree_in = n.degree_in.saturating_add(1);
+                    }
+                }
+                if let Some(existing) = graph.edges.get_mut(existing_id) {
+                    existing.src = src_res.node;
+                    existing.dst = dst_res.node;
                     existing.provenance = provenance;
                     existing.weight = weight;
                     existing.relation = relation;
                 }
+                existing_meta.raw_relation = raw_rel_lower;
+                existing_meta.is_ast = incoming_is_ast;
+                existing_meta.has_source_location = incoming_has_loc;
+                existing_meta.confidence_score = incoming_score;
             }
             report.edges_merged += 1;
             continue;
         }
 
         let edge_id = graph.add_edge(src_res.node, dst_res.node, relation, provenance, weight);
-        edge_index.insert(key, edge_id.0);
+        edge_index.insert(
+            pair,
+            EdgeMeta {
+                id: edge_id,
+                raw_relation: raw_rel_lower,
+                is_ast: incoming_is_ast,
+                has_source_location: incoming_has_loc,
+                confidence_score: incoming_score,
+            },
+        );
         report.edges_added += 1;
         match provenance {
             Provenance::Extracted => report.extracted_edges += 1,
@@ -190,13 +333,22 @@ pub fn resolve_into(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveR
             if other == anchor {
                 continue;
             }
-            let key = (anchor.0, other.0, edge_kind_rank(relation) as u8);
-            if edge_index.contains_key(&key) {
+            let pair = undirected_pair(anchor, other);
+            if edge_index.contains_key(&pair) {
                 report.edges_merged += 1;
                 continue;
             }
             let edge_id = graph.add_edge(anchor, other, relation, provenance, weight);
-            edge_index.insert(key, edge_id.0);
+            edge_index.insert(
+                pair,
+                EdgeMeta {
+                    id: edge_id,
+                    raw_relation: relation.as_str().to_string(),
+                    is_ast: false,
+                    has_source_location: false,
+                    confidence_score: Some(weight),
+                },
+            );
             report.edges_added += 1;
             match provenance {
                 Provenance::Extracted => report.extracted_edges += 1,
@@ -229,6 +381,43 @@ pub fn resolve(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveReport
 /// Alias for [`resolve_into`].
 pub fn merge(graph: &mut GraphArena, batch: &ExtractionBatch) -> ResolveReport {
     resolve_into(graph, batch)
+}
+
+#[derive(Debug, Clone)]
+struct EdgeMeta {
+    id: EdgeId,
+    raw_relation: String,
+    is_ast: bool,
+    has_source_location: bool,
+    confidence_score: Option<f32>,
+}
+
+#[inline]
+fn undirected_pair(a: NodeId, b: NodeId) -> (u32, u32) {
+    if a.0 <= b.0 {
+        (a.0, b.0)
+    } else {
+        (b.0, a.0)
+    }
+}
+
+fn is_external_stub_relation(raw_rel_lower: &str) -> bool {
+    matches!(raw_rel_lower, "imports" | "imports_from" | "re_exports")
+}
+
+fn is_generic_relation(raw_rel_lower: &str) -> bool {
+    matches!(raw_rel_lower, "references" | "uses" | "mentions")
+}
+
+fn is_structural_member_relation(raw_rel_lower: &str) -> bool {
+    matches!(raw_rel_lower, "method" | "contains")
+}
+
+fn is_member_usage_relation(raw_rel_lower: &str) -> bool {
+    matches!(
+        raw_rel_lower,
+        "calls" | "indirect_call" | "instantiates" | "uses_static_prop" | "references_constant"
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -328,6 +517,169 @@ impl ResolveIndex {
                 .push(id);
             self.all_file_nodes.push((file_norm, id));
         }
+    }
+
+    fn insert_external_stub(&mut self, id: NodeId, stub_key: &str) {
+        let key = stub_key.to_string();
+        self.exact.insert(key.clone(), id);
+        self.norm_key
+            .entry(normalize_key(&key))
+            .or_default()
+            .push(id);
+    }
+}
+
+fn resolve_import_target(index: &ResolveIndex, raw_key: &str) -> Option<EndpointResolution> {
+    let key = raw_key.trim();
+    if key.is_empty() {
+        return None;
+    }
+
+    // 1. Exact key match.
+    if let Some(&node) = index.exact.get(key) {
+        return Some(EndpointResolution {
+            node,
+            exact: true,
+            ambiguous: false,
+        });
+    }
+
+    // 2. File path/module key match.
+    let norm_path = normalize_path(key);
+    if let Some(&node) = index.file_by_path.get(key) {
+        return Some(EndpointResolution {
+            node,
+            exact: true,
+            ambiguous: false,
+        });
+    }
+    if let Some(candidates) = index.file_by_norm.get(&norm_path) {
+        if candidates.len() == 1 {
+            return Some(EndpointResolution {
+                node: candidates[0],
+                exact: false,
+                ambiguous: false,
+            });
+        }
+    }
+
+    // 3. Normalized raw-key match.
+    let norm = normalize_key(key);
+    if let Some(candidates) = index.norm_key.get(&norm) {
+        if candidates.len() == 1 {
+            return Some(EndpointResolution {
+                node: candidates[0],
+                exact: false,
+                ambiguous: false,
+            });
+        }
+    }
+
+    // 4. File-ish fallback for explicit relative/dotted file paths.
+    if key.contains('/') || key.contains('.') {
+        let mut matches: Vec<NodeId> = Vec::new();
+        let key_stem = normalize_key(file_stem(key).unwrap_or(key));
+        for (path_norm, id) in &index.all_file_nodes {
+            if path_norm == &norm_path
+                || path_norm.ends_with(&norm_path)
+                || normalize_key(file_stem(path_norm).unwrap_or(path_norm)) == key_stem
+            {
+                matches.push(*id);
+            }
+        }
+        if matches.len() == 1 {
+            return Some(EndpointResolution {
+                node: matches[0],
+                exact: false,
+                ambiguous: false,
+            });
+        }
+    }
+
+    None
+}
+
+fn is_cross_language_phantom(
+    graph: &GraphArena,
+    src: NodeId,
+    dst: NodeId,
+    raw_rel_lower: &str,
+    raw_edge: &RawEdge,
+) -> bool {
+    if !matches!(
+        raw_rel_lower,
+        "calls" | "imports" | "imports_from" | "references"
+    ) {
+        return false;
+    }
+    let src_file = graph
+        .node(src)
+        .and_then(|n| graph.resolve(n.file_path))
+        .unwrap_or("");
+    let dst_file = graph
+        .node(dst)
+        .and_then(|n| graph.resolve(n.file_path))
+        .unwrap_or("");
+    let src_ext = file_extension(src_file);
+    let dst_ext = file_extension(dst_file);
+    let src_fam = src_ext.and_then(edge_lang_family);
+    let dst_fam = dst_ext.and_then(edge_lang_family);
+
+    if raw_rel_lower == "calls" {
+        if !raw_edge.confidence.trim().eq_ignore_ascii_case("INFERRED") {
+            return false;
+        }
+        let (Some(se), Some(de)) = (src_ext, dst_ext) else {
+            return false;
+        };
+        let src_call_fam = if se == ".vb" { Some("vb") } else { src_fam };
+        let dst_call_fam = if de == ".vb" { Some("vb") } else { dst_fam };
+        src_call_fam != dst_call_fam
+    } else {
+        match (src_fam, dst_fam) {
+            (Some(sf), Some(df)) => sf != df && sf != "liquid",
+            _ => false,
+        }
+    }
+}
+
+fn file_extension(path: &str) -> Option<&str> {
+    let base = basename(path);
+    let dot = base.rfind('.')?;
+    if dot == 0 || dot + 1 >= base.len() {
+        return None;
+    }
+    Some(&base[dot..])
+}
+
+fn edge_lang_family(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        ".py" | ".pyi" => Some("py"),
+        ".js" | ".mjs" | ".cjs" | ".jsx" | ".ts" | ".tsx" | ".mts" | ".cts" | ".vue"
+        | ".svelte" | ".astro" | ".ejs" => Some("js"),
+        ".go" => Some("go"),
+        ".rs" => Some("rs"),
+        ".java" | ".kt" | ".kts" | ".scala" | ".groovy" | ".gradle" => Some("jvm"),
+        ".c" | ".h" | ".cc" | ".cpp" | ".hpp" | ".cxx" | ".hh" | ".hxx" | ".cu" | ".cuh"
+        | ".metal" | ".m" | ".mm" => Some("c"),
+        ".rb" | ".rake" => Some("rb"),
+        ".php" | ".phtml" | ".php3" | ".php4" | ".php5" | ".php7" | ".phps" => Some("php"),
+        ".cs" | ".vb" | ".razor" | ".cshtml" | ".xaml" => Some("cs"),
+        ".swift" => Some("swift"),
+        ".lua" | ".luau" => Some("lua"),
+        ".cbl" | ".cob" | ".cobol" | ".cpy" => Some("cobol"),
+        ".liquid" => Some("liquid"),
+        ".r" => Some("r"),
+        ".sol" => Some("solidity"),
+        ".erl" | ".hrl" | ".escript" => Some("erlang"),
+        ".zig" => Some("zig"),
+        ".ex" | ".exs" => Some("elixir"),
+        ".jl" => Some("julia"),
+        ".dart" => Some("dart"),
+        ".sql" => Some("sql"),
+        ".sh" | ".bash" => Some("shell"),
+        ".ps1" | ".psm1" | ".psd1" => Some("powershell"),
+        _ => None,
     }
 }
 
@@ -712,18 +1064,6 @@ fn is_finite_f32(value: f32) -> bool {
     value == value && value != f32::INFINITY && value != f32::NEG_INFINITY
 }
 
-fn edge_kind_rank(kind: EdgeKind) -> u8 {
-    match kind {
-        EdgeKind::Defines => 0,
-        EdgeKind::Imports => 1,
-        EdgeKind::Calls => 2,
-        EdgeKind::Inherits => 3,
-        EdgeKind::Implements => 4,
-        EdgeKind::References => 5,
-        EdgeKind::Documents => 6,
-    }
-}
-
 /// Map an extractor relation string onto the canonical [`EdgeKind`] set.
 pub fn map_relation(relation: &str) -> EdgeKind {
     if let Some(kind) = EdgeKind::from_str(relation.trim()) {
@@ -1066,5 +1406,147 @@ mod tests {
             normalize_key("Src/Auth::Verify-Token"),
             "src_auth_verify_token"
         );
+    }
+
+    #[test]
+    fn mints_external_stubs_for_imports_and_resolves_subsequent_calls() {
+        let mut batch = ExtractionBatch::new();
+        batch.push_node(RawNode::new("app", "app.py", "code", "app.py").with_type("file"));
+        batch.push_node(RawNode::new("app_run", "run", "code", "app.py").with_type("function"));
+        // Unrelated method in another file whose label happens to be `json`.
+        batch.push_node(
+            RawNode::new("http_response_json", "json", "code", "http.py").with_type("method"),
+        );
+        batch.push_edge(RawEdge::new("app", "json", "imports", "EXTRACTED", "app.py"));
+        batch.push_edge(RawEdge::new(
+            "app_run",
+            "json",
+            "calls",
+            "EXTRACTED",
+            "app.py",
+        ));
+        // Never-imported external target on a `calls` edge must still be skipped.
+        batch.push_edge(RawEdge::new(
+            "app_run",
+            "unimported_pkg",
+            "calls",
+            "EXTRACTED",
+            "app.py",
+        ));
+
+        let mut graph = GraphArena::new();
+        let report = resolve_into(&mut graph, &batch);
+        assert_eq!(report.nodes_added, 4); // 3 raw + 1 minted `json` stub
+        assert_eq!(report.edges_added, 2);
+        assert_eq!(report.edges_skipped, 1);
+
+        let stub = graph
+            .nodes
+            .iter()
+            .find(|n| graph.resolve(n.key) == Some("json"))
+            .expect("external stub `json` minted");
+        assert_eq!(stub.kind, NodeKind::Concept);
+        assert_eq!(graph.resolve(stub.file_path), Some(""));
+        assert_eq!(graph.degree(stub.id), 2);
+
+        let http_json = graph
+            .nodes
+            .iter()
+            .find(|n| graph.resolve(n.key) == Some("http_response_json"))
+            .unwrap();
+        assert_eq!(graph.degree(http_json.id), 0);
+    }
+
+    #[test]
+    fn undirected_collapse_preserves_specific_structural_and_first_direction() {
+        let mut batch = ExtractionBatch::new();
+        batch.push_node(RawNode::new("a", "a", "code", "a.py").with_type("class"));
+        batch.push_node(RawNode::new("b", "b", "code", "a.py").with_type("method"));
+        batch.push_node(RawNode::new("c", "c", "code", "a.py").with_type("function"));
+
+        // Reverse same-relation: first-seen (`a -> c`) wins over `c -> a`.
+        batch.push_edge(RawEdge::new("a", "c", "calls", "EXTRACTED", "a.py"));
+        batch.push_edge(RawEdge::new("c", "a", "calls", "EXTRACTED", "a.py"));
+        // Generic `references` must not downgrade `calls` on `(a, c)`.
+        batch.push_edge(RawEdge::new("a", "c", "references", "EXTRACTED", "a.py"));
+
+        // Structural member `contains` (`a -> b`) must win over reverse usage `calls` (`b -> a`).
+        batch.push_edge(RawEdge::new("b", "a", "calls", "EXTRACTED", "a.py"));
+        batch.push_edge(RawEdge::new("a", "b", "contains", "EXTRACTED", "a.py"));
+
+        // Self-import must be dropped.
+        batch.push_edge(RawEdge::new("a", "a", "imports", "EXTRACTED", "a.py"));
+
+        let graph = resolve_batch(&batch);
+        assert_eq!(graph.edges.len(), 2);
+
+        let id_a = graph
+            .nodes
+            .iter()
+            .find(|n| graph.resolve(n.key) == Some("a"))
+            .unwrap()
+            .id;
+        let id_b = graph
+            .nodes
+            .iter()
+            .find(|n| graph.resolve(n.key) == Some("b"))
+            .unwrap()
+            .id;
+        let id_c = graph
+            .nodes
+            .iter()
+            .find(|n| graph.resolve(n.key) == Some("c"))
+            .unwrap()
+            .id;
+
+        let e_ac = graph
+            .edges
+            .iter()
+            .find(|e| (e.src == id_a && e.dst == id_c) || (e.src == id_c && e.dst == id_a))
+            .unwrap();
+        assert_eq!(e_ac.src, id_a);
+        assert_eq!(e_ac.dst, id_c);
+        assert_eq!(e_ac.relation, EdgeKind::Calls);
+
+        let e_ab = graph
+            .edges
+            .iter()
+            .find(|e| (e.src == id_a && e.dst == id_b) || (e.src == id_b && e.dst == id_a))
+            .unwrap();
+        assert_eq!(e_ab.src, id_a);
+        assert_eq!(e_ab.dst, id_b);
+        assert_eq!(e_ab.relation, EdgeKind::Defines);
+        assert_eq!(graph.degree_out(id_a), 2);
+        assert_eq!(graph.degree_in(id_a), 0);
+        assert_eq!(graph.degree_in(id_b), 1);
+        assert_eq!(graph.degree_in(id_c), 1);
+    }
+
+    #[test]
+    fn drops_cross_language_phantom_edges() {
+        let mut batch = ExtractionBatch::new();
+        batch.push_node(RawNode::new("py_file", "app.py", "code", "app.py").with_type("file"));
+        batch.push_node(RawNode::new("ts_file", "time.ts", "code", "time.ts").with_type("file"));
+        batch.push_node(RawNode::new("py_fn", "run", "code", "app.py").with_type("function"));
+        batch.push_node(RawNode::new("go_fn", "run", "code", "main.go").with_type("function"));
+        batch.push_edge(RawEdge::new(
+            "py_file",
+            "ts_file",
+            "imports",
+            "EXTRACTED",
+            "app.py",
+        ));
+        batch.push_edge(RawEdge::new(
+            "py_fn",
+            "go_fn",
+            "calls",
+            "INFERRED",
+            "app.py",
+        ));
+
+        let mut graph = GraphArena::new();
+        let report = resolve_into(&mut graph, &batch);
+        assert_eq!(report.edges_added, 0);
+        assert_eq!(report.edges_skipped, 2);
     }
 }
