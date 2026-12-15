@@ -144,11 +144,11 @@ impl CSharpContext<'_, '_> {
                     if !name.is_empty() {
                         let line = node.start_position().row + 1;
                         let loc = node_location(node);
-                        let node_type =
+                        let (label, node_type) =
                             if in_type_body && node.kind() != "local_function_statement" {
-                                "method"
+                                (format!(".{name}()"), "method")
                             } else {
-                                "function"
+                                (format!("{name}()"), "function")
                             };
                         let id = self.fresh_id(make_id(&[parent_id, name]), line);
                         register_symbol(&mut self.symbols, name, &id);
@@ -156,7 +156,7 @@ impl CSharpContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id.clone(), name, self.source_file, &loc, node_type),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -166,6 +166,50 @@ impl CSharpContext<'_, '_> {
                         for child in node.children(&mut cursor) {
                             self.collect_defs(child, &id, in_type_body);
                         }
+                        return;
+                    }
+                }
+            }
+            "namespace_declaration" | "file_scoped_namespace_declaration" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(name_node, self.source).trim();
+                    if !name.is_empty() {
+                        let line = node.start_position().row + 1;
+                        let loc = node_location(node);
+                        let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                        register_symbol(&mut self.symbols, name, &id);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), name, self.source_file, &loc, "namespace"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
+                        let mut cursor = node.walk();
+                        for child in node.children(&mut cursor) {
+                            self.collect_defs(child, &id, false);
+                        }
+                        return;
+                    }
+                }
+            }
+            "property_declaration" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(name_node, self.source).trim();
+                    if !name.is_empty() {
+                        let line = node.start_position().row + 1;
+                        let loc = node_location(node);
+                        let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                        register_symbol(&mut self.symbols, name, &id);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), name, self.source_file, &loc, "property"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
                         return;
                     }
                 }
@@ -342,7 +386,7 @@ namespace MyApp.Services
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "Run" && n.node_type.as_deref() == Some("method")));
+            .any(|n| n.label == ".Run()" && n.node_type.as_deref() == Some("method")));
         assert!(batch
             .edges
             .iter()
@@ -354,7 +398,7 @@ namespace MyApp.Services
         assert!(batch
             .edges
             .iter()
-            .any(|e| e.relation == "calls" && e.target == "src_services_worker_worker_init"));
+            .any(|e| e.relation == "calls" && e.target.ends_with("_worker_init")));
         assert!(batch
             .edges
             .iter()

@@ -254,6 +254,67 @@ impl RustContext<'_, '_> {
                 }
                 return;
             }
+            "const_item" | "static_item" | "type_item" => {
+                let Some(name_node) = node.child_by_field_name("name") else {
+                    return;
+                };
+                let name = node_text(name_node, self.source).trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let line = node.start_position().row + 1;
+                let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let location = node_location(node);
+                let label = if in_type_body && node.kind() != "type_item" {
+                    format!(".{name}")
+                } else {
+                    name.clone()
+                };
+                let node_type = match node.kind() {
+                    "type_item" => "type",
+                    _ => "const",
+                };
+                let raw = code_node(id.clone(), label, self.source_file, location.clone(), node_type);
+                add_contained_node(
+                    self.batch,
+                    raw,
+                    parent_id,
+                    "contains",
+                    self.source_file,
+                    &location,
+                );
+                register_symbol(&mut self.symbols, &name, &id);
+                return;
+            }
+            "enum_variant" => {
+                let Some(name_node) = node.child_by_field_name("name") else {
+                    return;
+                };
+                let name = node_text(name_node, self.source).trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let line = node.start_position().row + 1;
+                let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let location = node_location(node);
+                let raw = code_node(
+                    id.clone(),
+                    name.clone(),
+                    self.source_file,
+                    location.clone(),
+                    "enum_variant",
+                );
+                add_contained_node(
+                    self.batch,
+                    raw,
+                    parent_id,
+                    "contains",
+                    self.source_file,
+                    &location,
+                );
+                register_symbol(&mut self.symbols, &name, &id);
+                return;
+            }
             _ => {}
         }
         for child in node.named_children(&mut node.walk()) {

@@ -162,12 +162,16 @@ impl SwiftContext<'_, '_> {
                         register_symbol(&mut self.symbols, name, &id);
                         self.def_ids
                             .insert((node.start_byte(), node.end_byte()), id.clone());
-                        let node_type = if in_type { "method" } else { "function" };
+                        let (label, node_type) = if in_type {
+                            (format!(".{name}()"), "method")
+                        } else {
+                            (format!("{name}()"), "function")
+                        };
                         add_contained_node(
                             self.batch,
                             code_node(
                                 id.clone(),
-                                name,
+                                label,
                                 self.source_file,
                                 &loc,
                                 node_type,
@@ -181,6 +185,78 @@ impl SwiftContext<'_, '_> {
                         for child in node.children(&mut cursor) {
                             self.collect_defs(child, &id, in_type);
                         }
+                        return;
+                    }
+                }
+            }
+            "init_declaration" | "deinit_declaration" | "subscript_declaration" => {
+                let name = match node.kind() {
+                    "init_declaration" => "init",
+                    "deinit_declaration" => "deinit",
+                    _ => "subscript",
+                };
+                let line = node.start_position().row + 1;
+                let loc = node_location(node);
+                let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                register_symbol(&mut self.symbols, name, &id);
+                self.def_ids
+                    .insert((node.start_byte(), node.end_byte()), id.clone());
+                add_contained_node(
+                    self.batch,
+                    code_node(
+                        id.clone(),
+                        format!(".{name}()"),
+                        self.source_file,
+                        &loc,
+                        "method",
+                    ),
+                    parent_id,
+                    "contains",
+                    self.source_file,
+                    &loc,
+                );
+                let mut cursor = node.walk();
+                for child in node.children(&mut cursor) {
+                    self.collect_defs(child, &id, in_type);
+                }
+                return;
+            }
+            "enum_entry" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(name_node, self.source).trim();
+                    if !name.is_empty() {
+                        let line = node.start_position().row + 1;
+                        let loc = node_location(node);
+                        let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                        register_symbol(&mut self.symbols, name, &id);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id, name, self.source_file, &loc, "enum_variant"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
+                        return;
+                    }
+                }
+            }
+            "typealias_declaration" => {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    let name = node_text(name_node, self.source).trim();
+                    if !name.is_empty() {
+                        let line = node.start_position().row + 1;
+                        let loc = node_location(node);
+                        let id = self.fresh_id(make_id(&[parent_id, name]), line);
+                        register_symbol(&mut self.symbols, name, &id);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id, name, self.source_file, &loc, "type"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
                         return;
                     }
                 }
@@ -288,11 +364,11 @@ func sayHello() {}
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "greet" && n.node_type.as_deref() == Some("method")));
+            .any(|n| n.label == ".greet()" && n.node_type.as_deref() == Some("method")));
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "sayHello" && n.node_type.as_deref() == Some("function")));
+            .any(|n| n.label == "sayHello()" && n.node_type.as_deref() == Some("function")));
         assert!(batch
             .edges
             .iter()

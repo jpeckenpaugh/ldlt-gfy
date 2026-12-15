@@ -344,6 +344,150 @@ impl TsJsContext<'_, '_> {
                 }
                 return;
             }
+            "enum_declaration" => {
+                let name = node
+                    .child_by_field_name("name")
+                    .map(|n| node_text(n, self.source).trim().to_string())
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    return;
+                }
+                let line = node.start_position().row + 1;
+                let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let location = node_location(node);
+                let raw = code_node(
+                    id.clone(),
+                    name.clone(),
+                    self.source_file,
+                    location.clone(),
+                    "enum",
+                );
+                add_contained_node(
+                    self.batch,
+                    raw,
+                    parent_id,
+                    "contains",
+                    self.source_file,
+                    &location,
+                );
+                register_symbol(&mut self.symbols, &name, &id);
+                self.def_ids
+                    .insert((node.start_byte(), node.end_byte()), id.clone());
+
+                if let Some(body) = node.child_by_field_name("body") {
+                    for child in body.named_children(&mut body.walk()) {
+                        let member_name = match child.kind() {
+                            "property_identifier" => {
+                                node_text(child, self.source).trim().to_string()
+                            }
+                            "enum_assignment" => child
+                                .child_by_field_name("name")
+                                .map(|n| node_text(n, self.source).trim().to_string())
+                                .unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        if member_name.is_empty() {
+                            continue;
+                        }
+                        let m_line = child.start_position().row + 1;
+                        let m_id = self.fresh_id(make_id(&[&id, &member_name]), m_line);
+                        let m_loc = node_location(child);
+                        let m_raw = code_node(
+                            m_id.clone(),
+                            member_name.clone(),
+                            self.source_file,
+                            m_loc.clone(),
+                            "enum_member",
+                        );
+                        add_contained_node(
+                            self.batch,
+                            m_raw,
+                            &id,
+                            "contains",
+                            self.source_file,
+                            &m_loc,
+                        );
+                        register_symbol(&mut self.symbols, &member_name, &m_id);
+                    }
+                }
+                return;
+            }
+            "type_alias_declaration" => {
+                let name = node
+                    .child_by_field_name("name")
+                    .map(|n| node_text(n, self.source).trim().to_string())
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    return;
+                }
+                let line = node.start_position().row + 1;
+                let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let location = node_location(node);
+                let raw = code_node(
+                    id.clone(),
+                    name.clone(),
+                    self.source_file,
+                    location.clone(),
+                    "type",
+                );
+                add_contained_node(
+                    self.batch,
+                    raw,
+                    parent_id,
+                    "contains",
+                    self.source_file,
+                    &location,
+                );
+                register_symbol(&mut self.symbols, &name, &id);
+                return;
+            }
+            "lexical_declaration" | "variable_declaration" if parent_id == self.file_id => {
+                for child in node.named_children(&mut node.walk()) {
+                    if child.kind() != "variable_declarator" {
+                        continue;
+                    }
+                    let Some(value) = child.child_by_field_name("value") else {
+                        continue;
+                    };
+                    if matches!(
+                        value.kind(),
+                        "arrow_function" | "function_expression" | "function" | "generator_function"
+                    ) {
+                        self.collect_defs(child, parent_id, parent_is_class);
+                        continue;
+                    }
+                    let Some(name_node) = child.child_by_field_name("name") else {
+                        continue;
+                    };
+                    if name_node.kind() != "identifier" {
+                        continue;
+                    }
+                    let name = node_text(name_node, self.source).trim().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let line = child.start_position().row + 1;
+                    let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                    let location = node_location(child);
+                    let raw = code_node(
+                        id.clone(),
+                        name.clone(),
+                        self.source_file,
+                        location.clone(),
+                        "const",
+                    );
+                    add_contained_node(
+                        self.batch,
+                        raw,
+                        parent_id,
+                        "contains",
+                        self.source_file,
+                        &location,
+                    );
+                    register_symbol(&mut self.symbols, &name, &id);
+                }
+                return;
+            }
             _ => {}
         }
         for child in node.named_children(&mut node.walk()) {

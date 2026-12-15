@@ -142,11 +142,11 @@ impl PhpContext<'_, '_> {
                     if !name.is_empty() {
                         let line = node.start_position().row + 1;
                         let loc = node_location(node);
-                        let node_type =
+                        let (label, node_type) =
                             if in_type_body && node.kind() == "method_declaration" {
-                                "method"
+                                (format!(".{name}()"), "method")
                             } else {
-                                "function"
+                                (format!("{name}()"), "function")
                             };
                         let id = self.fresh_id(make_id(&[parent_id, name]), line);
                         register_symbol(&mut self.symbols, name, &id);
@@ -154,7 +154,7 @@ impl PhpContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id.clone(), name, self.source_file, &loc, node_type),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -391,7 +391,7 @@ class Worker extends BaseWorker implements Runnable {
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "run" && n.node_type.as_deref() == Some("method")));
+            .any(|n| n.label == ".run()" && n.node_type.as_deref() == Some("method")));
         assert!(batch
             .edges
             .iter()
