@@ -16,9 +16,8 @@ use graphify_core::analyze;
 use graphify_core::arena::GraphArena;
 use graphify_core::cluster;
 use graphify_core::codec;
-use graphify_core::ir::{
-    ExtractionBatch, RawEdge, RawHyperedge, RawMetadata, RawNode, RawValue,
-};
+use graphify_core::ir::{ExtractionBatch, RawEdge, RawHyperedge, RawMetadata, RawNode, RawValue};
+use graphify_core::query;
 use graphify_core::resolve;
 
 fn main() -> ExitCode {
@@ -29,9 +28,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("verify-oracle") => {
             if args.len() != 3 {
-                eprintln!(
-                    "usage: graphify-cli verify-oracle <extractions.json> <graph.json>"
-                );
+                eprintln!("usage: graphify-cli verify-oracle <extractions.json> <graph.json>");
                 return ExitCode::from(2);
             }
             match verify_oracle(&args[1], &args[2]) {
@@ -51,9 +48,7 @@ fn main() -> ExitCode {
                 let arg = rest[i].as_str();
                 if arg == "--out" {
                     if i + 1 >= rest.len() {
-                        eprintln!(
-                            "usage: graphify-cli build <repo_dir> [--out <out_dir>]"
-                        );
+                        eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
                         return ExitCode::from(2);
                     }
                     if out_dir.is_some() {
@@ -69,9 +64,7 @@ fn main() -> ExitCode {
                     repo_dir = Some(arg);
                     i += 1;
                 } else {
-                    eprintln!(
-                        "usage: graphify-cli build <repo_dir> [--out <out_dir>]"
-                    );
+                    eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
                     return ExitCode::from(2);
                 }
             }
@@ -88,16 +81,52 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("query") => run_query_cli(&args[1..]),
+        Some("path") => {
+            if args.len() != 4 {
+                eprintln!("usage: graphify-cli path <graph.bin> <src> <dst>");
+                return ExitCode::from(2);
+            }
+            match cmd_path(&args[1], &args[2], &args[3]) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("path failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("explain") => {
+            if args.len() != 3 {
+                eprintln!("usage: graphify-cli explain <graph.bin> <node>");
+                return ExitCode::from(2);
+            }
+            match cmd_explain(&args[1], &args[2]) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("explain failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("export") => {
+            if args.len() != 3 {
+                eprintln!("usage: graphify-cli export <graph.bin> <out.json>");
+                return ExitCode::from(2);
+            }
+            match cmd_export(&args[1], &args[2]) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("export failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(other) => {
-            eprintln!(
-                "unknown subcommand: {other}\nusage: graphify-cli verify-oracle <extractions.json> <graph.json>\n       graphify-cli build <repo_dir> [--out <out_dir>]"
-            );
+            eprintln!("unknown subcommand: {other}\n{}", usage_text());
             ExitCode::from(2)
         }
         None => {
-            eprintln!(
-                "usage: graphify-cli verify-oracle <extractions.json> <graph.json>\n       graphify-cli build <repo_dir> [--out <out_dir>]"
-            );
+            eprintln!("{}", usage_text());
             ExitCode::from(2)
         }
     }
@@ -256,10 +285,12 @@ impl From<RawEdgeDto> for RawEdge {
                 .into_iter()
                 .map(|value| match value {
                     Value::String(s) => s,
-                    Value::Object(map) => match map.get("source_location").and_then(Value::as_str) {
-                        Some(location) => location.to_string(),
-                        None => Value::Object(map).to_string(),
-                    },
+                    Value::Object(map) => {
+                        match map.get("source_location").and_then(Value::as_str) {
+                            Some(location) => location.to_string(),
+                            None => Value::Object(map).to_string(),
+                        }
+                    }
                     other => other.to_string(),
                 })
                 .collect(),
@@ -371,8 +402,7 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     let god_nodes = analyze::god_nodes(&arena, 10);
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed to create {out_dir}: {e}"))?;
+    fs::create_dir_all(out_dir).map_err(|e| format!("failed to create {out_dir}: {e}"))?;
     let bin_path = Path::new(out_dir).join("graph.bin");
     let json_path = Path::new(out_dir).join("graph.json");
     fs::write(&bin_path, codec::encode(&arena))
@@ -409,7 +439,11 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
             .map(|g| format!("{} ({})", g.key, g.degree))
             .unwrap_or_else(|| "none".to_string())
     );
-    println!("Output:     {} and {}", bin_path.display(), json_path.display());
+    println!(
+        "Output:     {} and {}",
+        bin_path.display(),
+        json_path.display()
+    );
     println!(
         "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
         arena.nodes.len(),
@@ -420,11 +454,7 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn walk_dir(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-) -> Result<(), String> {
+fn walk_dir(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
     let entries = fs::read_dir(dir)
         .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?;
     let mut entries: Vec<_> = entries
@@ -439,7 +469,10 @@ fn walk_dir(
             .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
         if file_type.is_dir() {
             let name = entry.file_name();
-            if SKIP_DIRS.iter().any(|skip| name == std::ffi::OsStr::new(skip)) {
+            if SKIP_DIRS
+                .iter()
+                .any(|skip| name == std::ffi::OsStr::new(skip))
+            {
                 continue;
             }
             walk_dir(root, &path, out)?;
@@ -471,8 +504,8 @@ fn verify_oracle(extractions_path: &str, graph_path: &str) -> Result<(), String>
         .map_err(|e| format!("failed to parse {extractions_path}: {e}"))?;
     let batch: ExtractionBatch = batch_dto.into();
 
-    let graph_bytes = fs::read(graph_path)
-        .map_err(|e| format!("failed to read {graph_path}: {e}"))?;
+    let graph_bytes =
+        fs::read(graph_path).map_err(|e| format!("failed to read {graph_path}: {e}"))?;
     let oracle: OracleGraphDto = serde_json::from_slice(&graph_bytes)
         .map_err(|e| format!("failed to parse {graph_path}: {e}"))?;
 
@@ -615,5 +648,250 @@ fn percent(matched: usize, total: usize) -> f64 {
         100.0
     } else {
         matched as f64 * 100.0 / total as f64
+    }
+}
+
+fn usage_text() -> &'static str {
+    "usage: graphify-cli verify-oracle <extractions.json> <graph.json>\n\
+            graphify-cli build <repo_dir> [--out <out_dir>]\n\
+            graphify-cli query <graph.bin> <term> [--depth N] [--budget N]\n\
+            graphify-cli path <graph.bin> <src> <dst>\n\
+            graphify-cli explain <graph.bin> <node>\n\
+            graphify-cli export <graph.bin> <out.json>"
+}
+
+fn load_graph(graph_path: &str) -> Result<GraphArena, String> {
+    let bytes = fs::read(graph_path)
+        .map_err(|err| format!("failed to read '{graph_path}': {err}"))?;
+    codec::decode(&bytes)
+        .map_err(|err| format!("failed to decode '{graph_path}': {err:?}"))
+}
+
+fn parse_query_args(rest: &[String]) -> Result<(&str, &str, usize, usize), String> {
+    let mut graph_path: Option<&str> = None;
+    let mut term: Option<&str> = None;
+    let mut depth: usize = 2;
+    let mut budget: usize = 2000;
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = rest[i].as_str();
+        if arg == "--depth" {
+            let val = rest
+                .get(i + 1)
+                .ok_or_else(|| "missing value for --depth".to_string())?;
+            depth = val
+                .parse::<usize>()
+                .map_err(|_| format!("invalid --depth value: {val}"))?;
+            i += 2;
+        } else if arg == "--budget" {
+            let val = rest
+                .get(i + 1)
+                .ok_or_else(|| "missing value for --budget".to_string())?;
+            budget = val
+                .parse::<usize>()
+                .map_err(|_| format!("invalid --budget value: {val}"))?;
+            i += 2;
+        } else if arg.starts_with("--") {
+            return Err(format!("unknown option: {arg}"));
+        } else if graph_path.is_none() {
+            graph_path = Some(arg);
+            i += 1;
+        } else if term.is_none() {
+            term = Some(arg);
+            i += 1;
+        } else {
+            return Err(format!("unexpected argument: {arg}"));
+        }
+    }
+    let graph_path = graph_path.ok_or_else(|| "missing <graph.bin>".to_string())?;
+    let term = term.ok_or_else(|| "missing <term>".to_string())?;
+    Ok((graph_path, term, depth, budget))
+}
+
+fn run_query_cli(rest: &[String]) -> ExitCode {
+    let (graph_path, term, depth, budget) = match parse_query_args(rest) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("{err}\nusage: graphify-cli query <graph.bin> <term> [--depth N] [--budget N]");
+            return ExitCode::from(2);
+        }
+    };
+    match cmd_query(graph_path, term, depth, budget) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("query failed: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_query(graph_path: &str, term: &str, depth: usize, budget: usize) -> Result<(), String> {
+    let graph = load_graph(graph_path)?;
+    let res = query::query(&graph, term, depth, budget);
+    println!(
+        "query: \"{term}\" (depth={depth}, budget={budget}, nodes={}, edges={}, tokens={}, truncated={})",
+        res.nodes.len(),
+        res.edges.len(),
+        res.tokens_used,
+        res.truncated
+    );
+    if res.nodes.is_empty() {
+        println!("  (no matches)");
+        return Ok(());
+    }
+    for (idx, &node_id) in res.nodes.iter().enumerate() {
+        if let Some(node) = graph.node(node_id) {
+            let key = graph.resolve(node.key).unwrap_or("");
+            let label = graph.resolve(node.label).unwrap_or("");
+            let file_path = graph.resolve(node.file_path).unwrap_or("");
+            let d = res.depths[idx];
+            let score = res.scores[idx];
+            println!("  [{d}] {label} ({key}) [{file_path}] score={score}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_path(graph_path: &str, src: &str, dst: &str) -> Result<(), String> {
+    let graph = load_graph(graph_path)?;
+    match query::path(&graph, src, dst) {
+        Some(res) => {
+            println!(
+                "path: {src} -> {dst} (hops={}, cost={:.3}, weakest={:?})",
+                res.hops, res.cost, res.weakest_provenance
+            );
+            if res.path.is_empty() {
+                println!("  (same node)");
+            } else {
+                for hop in &res.path {
+                    let from_label = graph
+                        .node(hop.from)
+                        .and_then(|n| graph.resolve(n.label))
+                        .unwrap_or("?");
+                    let to_label = graph
+                        .node(hop.to)
+                        .and_then(|n| graph.resolve(n.label))
+                        .unwrap_or("?");
+                    println!(
+                        "  {from_label} -> {to_label} (weight={:.2}, provenance={:?})",
+                        hop.weight, hop.provenance
+                    );
+                }
+            }
+            Ok(())
+        }
+        None => {
+            println!("no path found between '{src}' and '{dst}'");
+            Ok(())
+        }
+    }
+}
+
+fn cmd_explain(graph_path: &str, node: &str) -> Result<(), String> {
+    let graph = load_graph(graph_path)?;
+    let res = query::explain(&graph, node)
+        .ok_or_else(|| format!("node not found: {node}"))?;
+    println!("{res}");
+    Ok(())
+}
+
+fn cmd_export(graph_path: &str, out_path: &str) -> Result<(), String> {
+    let graph = load_graph(graph_path)?;
+    let json = codec::emit_graph_json(&graph);
+    fs::write(out_path, json)
+        .map_err(|err| format!("failed to write '{out_path}': {err}"))?;
+    println!(
+        "exported {} nodes, {} edges to {out_path}",
+        graph.nodes.len(),
+        graph.edges.len()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_graph_bin(dir: &Path) -> PathBuf {
+        let mut batch = ExtractionBatch::default();
+        batch.nodes.push(RawNode {
+            id: "a".into(),
+            label: "extract_tokens".into(),
+            file_type: "code".into(),
+            source_file: "src/extract.rs".into(),
+            source_location: Some("L1".into()),
+            ..Default::default()
+        });
+        batch.nodes.push(RawNode {
+            id: "b".into(),
+            label: "parse_ast".into(),
+            file_type: "code".into(),
+            source_file: "src/parse.rs".into(),
+            source_location: Some("L5".into()),
+            ..Default::default()
+        });
+        batch.edges.push(RawEdge {
+            source: "a".into(),
+            target: "b".into(),
+            relation: "calls".into(),
+            confidence: "EXTRACTED".into(),
+            weight: Some(1.0),
+            ..Default::default()
+        });
+
+        let mut arena = resolve::resolve_batch(&batch);
+        let _ = cluster::cluster_seeded(&mut arena, 42);
+        let bytes = codec::encode(&arena);
+        let bin_path = dir.join("graph.bin");
+        fs::write(&bin_path, bytes).expect("write graph.bin");
+        bin_path
+    }
+
+    #[test]
+    fn parse_query_args_defaults_and_flags() {
+        let args: Vec<String> = vec!["g.bin".into(), "extract".into()];
+        let (g, t, d, b) = parse_query_args(&args).unwrap();
+        assert_eq!(g, "g.bin");
+        assert_eq!(t, "extract");
+        assert_eq!(d, 2);
+        assert_eq!(b, 2000);
+
+        let args: Vec<String> = vec![
+            "g.bin".into(),
+            "extract".into(),
+            "--depth".into(),
+            "1".into(),
+            "--budget".into(),
+            "10".into(),
+        ];
+        let (_, _, d, b) = parse_query_args(&args).unwrap();
+        assert_eq!(d, 1);
+        assert_eq!(b, 10);
+
+        let bad: Vec<String> = vec!["g.bin".into(), "extract".into(), "--unknown".into()];
+        assert!(parse_query_args(&bad).is_err());
+    }
+
+    #[test]
+    fn cli_query_path_explain_export_roundtrip() {
+        let tmp = std::env::temp_dir().join("graphify_cli_subcommand_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        let bin_path = make_test_graph_bin(&tmp);
+        let bin_str = bin_path.to_str().unwrap();
+
+        cmd_query(bin_str, "extract", 1, 10).expect("cmd_query");
+        cmd_path(bin_str, "a", "b").expect("cmd_path");
+        cmd_explain(bin_str, "a").expect("cmd_explain");
+        assert!(cmd_explain(bin_str, "nonexistent").is_err());
+
+        let out_json = tmp.join("out.json");
+        cmd_export(bin_str, out_json.to_str().unwrap()).expect("cmd_export");
+        let exported = fs::read_to_string(&out_json).expect("read out.json");
+        let parsed: Value = serde_json::from_str(&exported).expect("valid json");
+        assert!(parsed.get("nodes").is_some());
+        assert!(parsed.get("links").is_some() || parsed.get("edges").is_some());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

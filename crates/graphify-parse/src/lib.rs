@@ -7,13 +7,19 @@
 pub mod languages;
 
 use graphify_core::ir::ExtractionBatch;
-use languages::{MarkdownExtractor, PythonExtractor, RustExtractor, TsJsExtractor};
+use languages::{
+    CCppExtractor, GoExtractor, JavaExtractor, MarkdownExtractor, PythonExtractor, RustExtractor,
+    TsJsExtractor,
+};
 
 pub use languages::Extractor;
 
 static PYTHON_EXTRACTOR: PythonExtractor = PythonExtractor;
 static TS_JS_EXTRACTOR: TsJsExtractor = TsJsExtractor;
 static RUST_EXTRACTOR: RustExtractor = RustExtractor;
+static GO_EXTRACTOR: GoExtractor = GoExtractor;
+static C_CPP_EXTRACTOR: CCppExtractor = CCppExtractor;
+static JAVA_EXTRACTOR: JavaExtractor = JavaExtractor;
 static MARKDOWN_EXTRACTOR: MarkdownExtractor = MarkdownExtractor;
 
 /// Registered extractors in deterministic dispatch order.
@@ -21,6 +27,9 @@ pub static EXTRACTORS: &[&dyn Extractor] = &[
     &PYTHON_EXTRACTOR,
     &TS_JS_EXTRACTOR,
     &RUST_EXTRACTOR,
+    &GO_EXTRACTOR,
+    &C_CPP_EXTRACTOR,
+    &JAVA_EXTRACTOR,
     &MARKDOWN_EXTRACTOR,
 ];
 
@@ -90,6 +99,10 @@ mod tests {
         assert_eq!(language_for_path("web/app.js"), Some("ts_js"));
         assert_eq!(language_for_path("web/app.ts"), Some("ts_js"));
         assert_eq!(language_for_path("crates/lib.rs"), Some("rust"));
+        assert_eq!(language_for_path("cmd/main.go"), Some("go"));
+        assert_eq!(language_for_path("src/main.c"), Some("c_cpp"));
+        assert_eq!(language_for_path("src/main.cpp"), Some("c_cpp"));
+        assert_eq!(language_for_path("src/App.java"), Some("java"));
         assert_eq!(language_for_path("docs/README.md"), Some("markdown"));
         assert_eq!(language_for_path("README"), None);
         assert_eq!(language_for_path("data.json"), None);
