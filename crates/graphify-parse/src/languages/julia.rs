@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
 };
 
@@ -41,7 +41,8 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Keep the extension in the file id so same-stem siblings do not collide.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -54,7 +55,6 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
         source_file,
         source,
         batch: &mut batch,
-        file_id: file_id.clone(),
         symbols: BTreeMap::new(),
         def_ids: BTreeMap::new(),
         used_ids: BTreeSet::new(),
@@ -75,7 +75,6 @@ struct JuliaContext<'a, 'b> {
     source_file: &'a str,
     source: &'a str,
     batch: &'b mut ExtractionBatch,
-    file_id: String,
     symbols: BTreeMap<String, Vec<String>>,
     def_ids: BTreeMap<(usize, usize), String>,
     used_ids: BTreeSet<String>,
@@ -93,21 +92,46 @@ impl JuliaContext<'_, '_> {
     }
 
     fn collect_defs(&mut self, node: Node<'_>, parent_id: &str) {
-        let kind = match node.kind() {
-            "module_definition" => Some("module"),
-            "struct_definition" | "abstract_definition" => Some("class"),
-            "function_definition" | "short_function_definition" => Some("function"),
+        let kind_and_callable = match node.kind() {
+            "module_definition" => Some(("module", false)),
+            "struct_definition" | "abstract_definition" => Some(("class", false)),
+            "function_definition" | "short_function_definition" => Some(("function", true)),
+            "assignment" => {
+                let is_short_fn = node
+                    .child(0)
+                    .map(|lhs| lhs.kind() == "call_expression")
+                    .unwrap_or(false);
+                if is_short_fn {
+                    Some(("function", true))
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
 
-        if let Some(node_kind) = kind {
-            if let Some(name) = first_identifier(node, self.source) {
+        if let Some((node_kind, callable)) = kind_and_callable {
+            let name = if node.kind() == "assignment" {
+                node.child(0)
+                    .and_then(|call| call.child(0))
+                    .filter(|callee| callee.kind() == "identifier")
+                    .map(|callee| node_text(callee, self.source).trim().to_string())
+                    .filter(|name| !name.is_empty())
+            } else {
+                first_identifier(node, self.source)
+            };
+            if let Some(name) = name {
                 let line = node.start_position().row + 1;
                 let loc = node_location(node);
                 let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let label = if callable {
+                    format!("{name}()")
+                } else {
+                    name.clone()
+                };
                 add_contained_node(
                     self.batch,
-                    code_node(id.clone(), &name, self.source_file, &loc, node_kind),
+                    code_node(id.clone(), label, self.source_file, &loc, node_kind),
                     parent_id,
                     "contains",
                     self.source_file,
@@ -139,22 +163,58 @@ impl JuliaContext<'_, '_> {
         match node.kind() {
             "using_statement" | "import_statement" => {
                 let line = node.start_position().row + 1;
-                let text = node_text(node, self.source);
-                for part in text
-                    .trim_start_matches("using")
-                    .trim_start_matches("import")
-                    .split(',')
-                {
-                    let target = part.split(':').next().unwrap_or("").trim();
-                    if !target.is_empty() {
-                        self.batch.push_edge(import_edge(
-                            &self.file_id,
-                            target,
-                            "imports",
+                let loc = format!("L{line}");
+                let mut targets: Vec<String> = Vec::new();
+                let import_name = |child: Node<'_>| -> Option<String> {
+                    match child.kind() {
+                        "identifier" | "scoped_identifier" => {
+                            let txt = node_text(child, self.source).trim();
+                            (!txt.is_empty()).then(|| txt.to_string())
+                        }
+                        "import_path" => {
+                            let txt = node_text(child, self.source).trim();
+                            let last = txt.rsplit('.').next().unwrap_or(txt).trim();
+                            (!last.is_empty()).then(|| last.to_string())
+                        }
+                        _ => None,
+                    }
+                };
+                let mut cursor = node.walk();
+                for child in node.children(&mut cursor) {
+                    if matches!(child.kind(), "identifier" | "scoped_identifier" | "import_path") {
+                        if let Some(name) = import_name(child) {
+                            targets.push(name);
+                        }
+                    } else if child.kind() == "selected_import" {
+                        let mut inner = child.walk();
+                        for sub in child.children(&mut inner) {
+                            if matches!(sub.kind(), "identifier" | "scoped_identifier" | "import_path") {
+                                if let Some(name) = import_name(sub) {
+                                    targets.push(name);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                for target in targets {
+                    let target_id = make_id(&[&target]);
+                    if self.used_ids.insert(target_id.clone()) {
+                        self.batch.push_node(code_node(
+                            target_id.clone(),
+                            &target,
                             self.source_file,
-                            line,
+                            &loc,
+                            "module",
                         ));
                     }
+                    self.batch.push_edge(import_edge(
+                        &next_scope,
+                        target_id,
+                        "imports",
+                        self.source_file,
+                        line,
+                    ));
                 }
             }
             "call_expression" => {
@@ -222,11 +282,11 @@ end
 "#;
         let batch = extract("src/geom.jl", src);
         assert!(batch.nodes.iter().any(|n| n.label == "Point"));
-        assert!(batch.nodes.iter().any(|n| n.label == "norm_point"));
+        assert!(batch.nodes.iter().any(|n| n.label == "norm_point()"));
         assert!(batch
             .edges
             .iter()
-            .any(|e| e.relation == "imports" && e.target == "LinearAlgebra"));
+            .any(|e| e.relation == "imports" && e.target == "linearalgebra"));
         assert!(batch
             .edges
             .iter()

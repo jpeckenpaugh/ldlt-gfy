@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
 };
 
@@ -41,7 +41,8 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Keep the extension in the file id so same-stem siblings do not collide.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -54,7 +55,6 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
         source_file,
         source,
         batch: &mut batch,
-        file_id: file_id.clone(),
         symbols: BTreeMap::new(),
         def_ids: BTreeMap::new(),
         used_ids: BTreeSet::new(),
@@ -75,7 +75,6 @@ struct FortranContext<'a, 'b> {
     source_file: &'a str,
     source: &'a str,
     batch: &'b mut ExtractionBatch,
-    file_id: String,
     symbols: BTreeMap<String, Vec<String>>,
     def_ids: BTreeMap<(usize, usize), String>,
     used_ids: BTreeSet<String>,
@@ -93,20 +92,26 @@ impl FortranContext<'_, '_> {
     }
 
     fn collect_defs(&mut self, node: Node<'_>, parent_id: &str) {
-        let kind = match node.kind() {
-            "module" | "program" => Some("module"),
-            "subroutine" | "function" => Some("function"),
+        let kind_and_callable = match node.kind() {
+            "module" | "program" => Some(("module", false)),
+            "subroutine" | "function" => Some(("function", true)),
+            "derived_type_definition" => Some(("class", false)),
             _ => None,
         };
 
-        if let Some(node_kind) = kind {
-            if let Some(name) = first_name(node, self.source) {
+        if let Some((node_kind, callable)) = kind_and_callable {
+            if let Some(name) = first_name(node, self.source).map(|n| n.to_ascii_lowercase()) {
                 let line = node.start_position().row + 1;
                 let loc = node_location(node);
                 let id = self.fresh_id(make_id(&[parent_id, &name]), line);
+                let label = if callable {
+                    format!("{name}()")
+                } else {
+                    name.clone()
+                };
                 add_contained_node(
                     self.batch,
-                    code_node(id.clone(), &name, self.source_file, &loc, node_kind),
+                    code_node(id.clone(), label, self.source_file, &loc, node_kind),
                     parent_id,
                     "contains",
                     self.source_file,
@@ -137,19 +142,32 @@ impl FortranContext<'_, '_> {
 
         match node.kind() {
             "use_statement" => {
-                let target = first_name(node, self.source).or_else(|| {
-                    node_text(node, self.source)
-                        .split_whitespace()
-                        .nth(1)
-                        .map(|s| s.trim_end_matches(',').to_string())
-                });
+                let target = first_name(node, self.source)
+                    .or_else(|| {
+                        node_text(node, self.source)
+                            .split_whitespace()
+                            .nth(1)
+                            .map(|s| s.trim_end_matches(',').to_string())
+                    })
+                    .map(|name| name.to_ascii_lowercase());
                 if let Some(target) = target {
+                    let line = node.start_position().row + 1;
+                    let target_id = make_id(&[&target]);
+                    if self.used_ids.insert(target_id.clone()) {
+                        self.batch.push_node(code_node(
+                            target_id.clone(),
+                            &target,
+                            self.source_file,
+                            format!("L{line}"),
+                            "module",
+                        ));
+                    }
                     self.batch.push_edge(import_edge(
-                        &self.file_id,
-                        &target,
+                        &next_scope,
+                        target_id,
                         "imports",
                         self.source_file,
-                        node.start_position().row + 1,
+                        line,
                     ));
                 }
             }
@@ -175,7 +193,10 @@ impl FortranContext<'_, '_> {
 }
 
 fn first_name(node: Node<'_>, source: &str) -> Option<String> {
-    if node.kind() == "name" || node.kind() == "identifier" {
+    if matches!(
+        node.kind(),
+        "name" | "identifier" | "type_name" | "module_name"
+    ) {
         let txt = node_text(node, source).trim();
         if !txt.is_empty() {
             return Some(txt.to_string());
@@ -214,7 +235,7 @@ end module solver
 "#;
         let batch = extract("src/solver.f90", src);
         assert!(batch.nodes.iter().any(|n| n.label == "solver"));
-        assert!(batch.nodes.iter().any(|n| n.label == "step"));
+        assert!(batch.nodes.iter().any(|n| n.label == "step()"));
         assert!(batch
             .edges
             .iter()

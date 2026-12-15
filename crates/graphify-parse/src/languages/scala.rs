@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall, PendingEdge,
 };
 
@@ -41,7 +41,8 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Keep the extension in the file id so same-stem siblings do not collide.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -161,11 +162,16 @@ impl ScalaContext<'_, '_> {
                         self.def_ids
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         let node_type = if in_type { "method" } else { "function" };
+                        let label = if in_type {
+                            format!(".{name}()")
+                        } else {
+                            format!("{name}()")
+                        };
                         add_contained_node(
                             self.batch,
                             code_node(
                                 id.clone(),
-                                name,
+                                label,
                                 self.source_file,
                                 &loc,
                                 node_type,
@@ -288,7 +294,7 @@ object Main {
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "greet" && n.node_type.as_deref() == Some("method")));
+            .any(|n| n.label == ".greet()" && n.node_type.as_deref() == Some("method")));
         assert!(batch
             .edges
             .iter()

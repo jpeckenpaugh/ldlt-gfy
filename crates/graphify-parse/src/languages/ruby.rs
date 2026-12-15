@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall, PendingEdge,
 };
 
@@ -41,7 +41,8 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Keep the extension in the file id so same-stem siblings do not collide.
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -152,13 +153,18 @@ impl RubyContext<'_, '_> {
                         let line = node.start_position().row + 1;
                         let loc = node_location(node);
                         let node_type = if in_type_body { "method" } else { "function" };
+                        let label = if in_type_body {
+                            format!(".{name}()")
+                        } else {
+                            format!("{name}()")
+                        };
                         let id = self.fresh_id(make_id(&[parent_id, name]), line);
                         register_symbol(&mut self.symbols, name, &id);
                         self.def_ids
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(id.clone(), name, self.source_file, &loc, node_type),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -277,7 +283,7 @@ end
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.id == "lib_worker" && n.node_type.as_deref() == Some("file")));
+            .any(|n| n.id == "lib_worker_rb" && n.node_type.as_deref() == Some("file")));
         assert!(batch
             .nodes
             .iter()
@@ -289,7 +295,7 @@ end
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "run" && n.node_type.as_deref() == Some("method")));
+            .any(|n| n.label == ".run()" && n.node_type.as_deref() == Some("method")));
         assert!(batch
             .edges
             .iter()
@@ -301,7 +307,7 @@ end
         assert!(batch
             .edges
             .iter()
-            .any(|e| e.relation == "calls" && e.target == "lib_worker_workers_worker_prepare"));
+            .any(|e| e.relation == "calls" && e.target == "lib_worker_rb_workers_worker_prepare"));
         assert!(batch
             .edges
             .iter()

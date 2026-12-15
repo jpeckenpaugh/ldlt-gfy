@@ -131,7 +131,13 @@ enum StructuralKind {
 
 fn extract_structural(kind: StructuralKind, source_file: &str, source: &str) -> ExtractionBatch {
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    // Structural Kotlin keeps the extension in its file id so same-stem
+    // siblings (e.g. sample.kt vs sample.java) do not collide.
+    let file_id = if matches!(kind, StructuralKind::Kotlin) {
+        make_id(&[source_file])
+    } else {
+        file_stem_id(source_file)
+    };
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -142,6 +148,7 @@ fn extract_structural(kind: StructuralKind, source_file: &str, source: &str) -> 
 
     let mut used_ids = BTreeSet::new();
     used_ids.insert(file_id.clone());
+    let mut kotlin_state = KotlinState::default();
 
     for (idx, raw_line) in source.lines().enumerate() {
         let line_no = idx + 1;
@@ -152,7 +159,7 @@ fn extract_structural(kind: StructuralKind, source_file: &str, source: &str) -> 
         let loc = format!("L{line_no}");
 
         match kind {
-            StructuralKind::Kotlin => parse_kotlin(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
+            StructuralKind::Kotlin => parse_kotlin(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch, &mut kotlin_state),
             StructuralKind::Dart => parse_dart(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
             StructuralKind::PowerShell => parse_powershell(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
             StructuralKind::Pascal => parse_pascal(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
@@ -219,6 +226,27 @@ fn ident_after<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
     }
 }
 
+#[derive(Default)]
+struct KotlinState {
+    brace_depth: usize,
+    scopes: Vec<KotlinScope>,
+}
+
+struct KotlinScope {
+    depth: usize,
+    is_enum: bool,
+}
+
+impl KotlinState {
+    fn in_type(&self) -> bool {
+        !self.scopes.is_empty()
+    }
+
+    fn in_enum(&self) -> bool {
+        self.scopes.last().map(|scope| scope.is_enum).unwrap_or(false)
+    }
+}
+
 fn parse_kotlin(
     line: &str,
     file_id: &str,
@@ -227,23 +255,107 @@ fn parse_kotlin(
     line_no: usize,
     used_ids: &mut BTreeSet<String>,
     batch: &mut ExtractionBatch,
+    state: &mut KotlinState,
 ) {
     if line.starts_with("//") {
         return;
     }
+    let mut opened_scope: Option<bool> = None;
+    let in_type = state.in_type();
+    let in_enum = state.in_enum();
+
     if let Some(target) = ident_after(line, "import") {
         batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
-        return;
-    }
-    let stripped = strip_modifiers(line, &["public", "private", "internal", "protected", "open", "abstract", "data", "sealed", "suspend", "inline", "override"]);
-    for kw in ["class", "interface", "object", "enum class"] {
-        if let Some(name) = ident_after(stripped, kw) {
+    } else {
+        let stripped = strip_modifiers(
+            line,
+            &[
+                "public",
+                "private",
+                "internal",
+                "protected",
+                "open",
+                "abstract",
+                "data",
+                "sealed",
+                "suspend",
+                "inline",
+                "override",
+            ],
+        );
+        let mut declared_type: Option<(&str, &str)> = None;
+        for kw in ["class", "interface", "object", "enum class"] {
+            if let Some(name) = ident_after(stripped, kw) {
+                declared_type = Some((name, kw));
+                break;
+            }
+        }
+        if let Some((name, kw)) = declared_type {
             push_symbol(name, "class", file_id, source_file, loc, line_no, used_ids, batch);
-            return;
+            if line.contains('{') {
+                opened_scope = Some(kw == "enum class");
+            }
+        } else if let Some(name) = ident_after(stripped, "fun") {
+            let label = if in_type {
+                format!(".{name}()")
+            } else {
+                format!("{name}()")
+            };
+            push_symbol(
+                &label,
+                "function",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
+        } else if in_enum {
+            let candidate = line.trim_end_matches(|c| c == ',' || c == ';').trim();
+            if !candidate.is_empty()
+                && candidate.chars().all(|c| c.is_alphanumeric() || c == '_')
+            {
+                push_symbol(
+                    candidate,
+                    "constant",
+                    file_id,
+                    source_file,
+                    loc,
+                    line_no,
+                    used_ids,
+                    batch,
+                );
+            }
         }
     }
-    if let Some(name) = ident_after(stripped, "fun") {
-        push_symbol(name, "function", file_id, source_file, loc, line_no, used_ids, batch);
+
+    for ch in line.chars() {
+        match ch {
+            '{' => {
+                state.brace_depth += 1;
+                if let Some(is_enum) = opened_scope.take() {
+                    state.scopes.push(KotlinScope {
+                        depth: state.brace_depth,
+                        is_enum,
+                    });
+                }
+            }
+            '}' => {
+                if state.brace_depth > 0 {
+                    state.brace_depth -= 1;
+                }
+                while state
+                    .scopes
+                    .last()
+                    .map(|scope| scope.depth > state.brace_depth)
+                    .unwrap_or(false)
+                {
+                    state.scopes.pop();
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -626,7 +738,7 @@ mod tests {
     fn structural_extractors_handle_all_languages() {
         let kt = KotlinExtractor.extract("App.kt", "import kotlin.io.*\nclass App {\n  fun run() {}\n}");
         assert!(kt.nodes.iter().any(|n| n.label == "App"));
-        assert!(kt.nodes.iter().any(|n| n.label == "run"));
+        assert!(kt.nodes.iter().any(|n| n.label == ".run()"));
         assert!(kt.edges.iter().any(|e| e.relation == "imports"));
 
         let dart = DartExtractor.extract("main.dart", "import 'package:app/core.dart';\nclass Widget {\n  void build() {}\n}");
