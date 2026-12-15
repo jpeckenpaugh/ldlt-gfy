@@ -8,10 +8,14 @@ pub mod languages;
 
 use graphify_core::ir::ExtractionBatch;
 use languages::{
-    BashExtractor, CCppExtractor, CSharpExtractor, ElixirExtractor, GoExtractor, HaskellExtractor,
-    HtmlExtractor, JavaExtractor, JsonExtractor, LuaExtractor, MarkdownExtractor, OcamlExtractor,
-    PhpExtractor, PythonExtractor, RubyExtractor, RustExtractor, ScalaExtractor, SqlExtractor,
-    SwiftExtractor, TsJsExtractor, ZigExtractor,
+    ApexExtractor, BashExtractor, CCppExtractor, CSharpExtractor, CobolExtractor,
+    CommonLispExtractor, CssExtractor, DartExtractor, DmExtractor, ElixirExtractor,
+    ErlangExtractor, FortranExtractor, GoExtractor, HaskellExtractor, HclExtractor, HtmlExtractor,
+    JavaExtractor, JsonExtractor, JuliaExtractor, KotlinExtractor, LuaExtractor, MarkdownExtractor,
+    ObjCExtractor, OcamlExtractor, PascalExtractor, PhpExtractor, PowerShellExtractor,
+    PythonExtractor, RExtractor, RobotExtractor, RubyExtractor, RustExtractor, ScalaExtractor,
+    SlnExtractor, SolidityExtractor, SqlExtractor, SwiftExtractor, TemplatesExtractor,
+    TsJsExtractor, VbNetExtractor, VerilogExtractor, YamlExtractor, ZigExtractor,
 };
 
 pub use languages::Extractor;
@@ -37,6 +41,28 @@ static ZIG_EXTRACTOR: ZigExtractor = ZigExtractor;
 static SQL_EXTRACTOR: SqlExtractor = SqlExtractor;
 static JSON_EXTRACTOR: JsonExtractor = JsonExtractor;
 static HTML_EXTRACTOR: HtmlExtractor = HtmlExtractor;
+static CSS_EXTRACTOR: CssExtractor = CssExtractor;
+static YAML_EXTRACTOR: YamlExtractor = YamlExtractor;
+static HCL_EXTRACTOR: HclExtractor = HclExtractor;
+static R_EXTRACTOR: RExtractor = RExtractor;
+static JULIA_EXTRACTOR: JuliaExtractor = JuliaExtractor;
+static ERLANG_EXTRACTOR: ErlangExtractor = ErlangExtractor;
+static VERILOG_EXTRACTOR: VerilogExtractor = VerilogExtractor;
+static SOLIDITY_EXTRACTOR: SolidityExtractor = SolidityExtractor;
+static OBJC_EXTRACTOR: ObjCExtractor = ObjCExtractor;
+static FORTRAN_EXTRACTOR: FortranExtractor = FortranExtractor;
+static KOTLIN_EXTRACTOR: KotlinExtractor = KotlinExtractor;
+static DART_EXTRACTOR: DartExtractor = DartExtractor;
+static POWERSHELL_EXTRACTOR: PowerShellExtractor = PowerShellExtractor;
+static PASCAL_EXTRACTOR: PascalExtractor = PascalExtractor;
+static COBOL_EXTRACTOR: CobolExtractor = CobolExtractor;
+static VBNET_EXTRACTOR: VbNetExtractor = VbNetExtractor;
+static COMMONLISP_EXTRACTOR: CommonLispExtractor = CommonLispExtractor;
+static APEX_EXTRACTOR: ApexExtractor = ApexExtractor;
+static ROBOT_EXTRACTOR: RobotExtractor = RobotExtractor;
+static DM_EXTRACTOR: DmExtractor = DmExtractor;
+static TEMPLATES_EXTRACTOR: TemplatesExtractor = TemplatesExtractor;
+static SLN_EXTRACTOR: SlnExtractor = SlnExtractor;
 
 /// Registered extractors in deterministic dispatch order.
 pub static EXTRACTORS: &[&dyn Extractor] = &[
@@ -61,6 +87,28 @@ pub static EXTRACTORS: &[&dyn Extractor] = &[
     &SQL_EXTRACTOR,
     &JSON_EXTRACTOR,
     &HTML_EXTRACTOR,
+    &CSS_EXTRACTOR,
+    &YAML_EXTRACTOR,
+    &HCL_EXTRACTOR,
+    &R_EXTRACTOR,
+    &JULIA_EXTRACTOR,
+    &ERLANG_EXTRACTOR,
+    &VERILOG_EXTRACTOR,
+    &SOLIDITY_EXTRACTOR,
+    &OBJC_EXTRACTOR,
+    &FORTRAN_EXTRACTOR,
+    &KOTLIN_EXTRACTOR,
+    &DART_EXTRACTOR,
+    &POWERSHELL_EXTRACTOR,
+    &PASCAL_EXTRACTOR,
+    &COBOL_EXTRACTOR,
+    &VBNET_EXTRACTOR,
+    &COMMONLISP_EXTRACTOR,
+    &APEX_EXTRACTOR,
+    &ROBOT_EXTRACTOR,
+    &DM_EXTRACTOR,
+    &TEMPLATES_EXTRACTOR,
+    &SLN_EXTRACTOR,
 ];
 
 /// Return the lowercase extension (without dot) of a POSIX path, if any.
@@ -147,6 +195,28 @@ mod tests {
         assert_eq!(language_for_path("data.json"), Some("json"));
         assert_eq!(language_for_path("web/index.html"), Some("html"));
         assert_eq!(language_for_path("web/index.htm"), Some("html"));
+        assert_eq!(language_for_path("web/app.css"), Some("css"));
+        assert_eq!(language_for_path(".github/ci.yml"), Some("yaml"));
+        assert_eq!(language_for_path("infra/main.tf"), Some("hcl"));
+        assert_eq!(language_for_path("analysis/plot.R"), Some("r"));
+        assert_eq!(language_for_path("src/geom.jl"), Some("julia"));
+        assert_eq!(language_for_path("src/math.erl"), Some("erlang"));
+        assert_eq!(language_for_path("rtl/counter.sv"), Some("verilog"));
+        assert_eq!(language_for_path("contracts/Vault.sol"), Some("solidity"));
+        assert_eq!(language_for_path("ios/AppDelegate.m"), Some("objc"));
+        assert_eq!(language_for_path("src/solver.F90"), Some("fortran"));
+        assert_eq!(language_for_path("src/App.kt"), Some("kotlin"));
+        assert_eq!(language_for_path("lib/main.dart"), Some("dart"));
+        assert_eq!(language_for_path("scripts/deploy.ps1"), Some("powershell"));
+        assert_eq!(language_for_path("src/hello.pas"), Some("pascal"));
+        assert_eq!(language_for_path("src/calc.cob"), Some("cobol"));
+        assert_eq!(language_for_path("src/App.vb"), Some("vbnet"));
+        assert_eq!(language_for_path("src/core.lisp"), Some("commonlisp"));
+        assert_eq!(language_for_path("classes/Account.cls"), Some("apex"));
+        assert_eq!(language_for_path("tests/suite.robot"), Some("robot"));
+        assert_eq!(language_for_path("code/mob.dm"), Some("dm"));
+        assert_eq!(language_for_path("views/index.cshtml"), Some("templates"));
+        assert_eq!(language_for_path("App.sln"), Some("sln"));
         assert_eq!(language_for_path("README"), None);
         assert_eq!(language_for_path("data.unknown"), None);
         assert!(!supports_path("data.unknown"));

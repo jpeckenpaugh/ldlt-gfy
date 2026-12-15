@@ -11,45 +11,71 @@ use graphify_core::resolve::normalize_key;
 pub mod bash;
 pub mod c_cpp;
 pub mod csharp;
+pub mod css;
 pub mod elixir;
+pub mod erlang;
+pub mod fortran;
 pub mod go;
 pub mod haskell;
+pub mod hcl;
 pub mod html;
 pub mod java;
 pub mod json;
+pub mod julia;
 pub mod lua;
 pub mod markdown;
+pub mod objc;
 pub mod ocaml;
 pub mod php;
 pub mod python;
+pub mod r;
 pub mod ruby;
 pub mod rust;
 pub mod scala;
+pub mod solidity;
 pub mod sql;
+pub mod structural;
 pub mod swift;
 pub mod ts_js;
+pub mod verilog;
+pub mod yaml;
 pub mod zig;
 
 pub use bash::{extract as extract_bash, BashExtractor};
 pub use c_cpp::{extract as extract_c_cpp, CCppExtractor};
 pub use csharp::{extract as extract_csharp, CSharpExtractor};
+pub use css::{extract as extract_css, CssExtractor};
 pub use elixir::{extract as extract_elixir, ElixirExtractor};
+pub use erlang::{extract as extract_erlang, ErlangExtractor};
+pub use fortran::{extract as extract_fortran, FortranExtractor};
 pub use go::{extract as extract_go, GoExtractor};
 pub use haskell::{extract as extract_haskell, HaskellExtractor};
+pub use hcl::{extract as extract_hcl, HclExtractor};
 pub use html::{extract as extract_html, HtmlExtractor};
 pub use java::{extract as extract_java, JavaExtractor};
 pub use json::{extract as extract_json, JsonExtractor};
+pub use julia::{extract as extract_julia, JuliaExtractor};
 pub use lua::{extract as extract_lua, LuaExtractor};
 pub use markdown::{extract as extract_markdown, MarkdownExtractor};
+pub use objc::{extract as extract_objc, ObjCExtractor};
 pub use ocaml::{extract as extract_ocaml, OcamlExtractor};
 pub use php::{extract as extract_php, PhpExtractor};
 pub use python::{extract as extract_python, PythonExtractor};
+pub use r::{extract as extract_r, RExtractor};
 pub use ruby::{extract as extract_ruby, RubyExtractor};
 pub use rust::{extract as extract_rust, RustExtractor};
 pub use scala::{extract as extract_scala, ScalaExtractor};
+pub use solidity::{extract as extract_solidity, SolidityExtractor};
 pub use sql::{extract as extract_sql, SqlExtractor};
+pub use structural::{
+    ApexExtractor, CobolExtractor, CommonLispExtractor, DartExtractor, DmExtractor,
+    KotlinExtractor, PascalExtractor, PowerShellExtractor, RobotExtractor, SlnExtractor,
+    TemplatesExtractor, VbNetExtractor,
+};
 pub use swift::{extract as extract_swift, SwiftExtractor};
 pub use ts_js::{extract as extract_ts_js, TsJsExtractor};
+pub use verilog::{extract as extract_verilog, VerilogExtractor};
+pub use yaml::{extract as extract_yaml, YamlExtractor};
 pub use zig::{extract as extract_zig, ZigExtractor};
 
 /// A source-language extractor turning one file into an [`ExtractionBatch`].
