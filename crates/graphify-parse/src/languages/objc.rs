@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
 };
 
@@ -41,7 +41,7 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
@@ -93,33 +93,96 @@ impl ObjCContext<'_, '_> {
     }
 
     fn collect_defs(&mut self, node: Node<'_>, parent_id: &str) {
-        let kind = match node.kind() {
-            "class_interface" | "class_implementation" | "protocol_declaration" => Some("class"),
-            "method_definition" | "method_declaration" | "function_definition" => Some("function"),
-            _ => None,
-        };
-
-        if let Some(node_kind) = kind {
-            if let Some(name) = first_identifier(node, self.source) {
-                let line = node.start_position().row + 1;
-                let loc = node_location(node);
-                let id = self.fresh_id(make_id(&[parent_id, &name]), line);
-                add_contained_node(
-                    self.batch,
-                    code_node(id.clone(), &name, self.source_file, &loc, node_kind),
-                    parent_id,
-                    "contains",
-                    self.source_file,
-                    &loc,
-                );
-                register_symbol(&mut self.symbols, &name, &id);
-                self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+        let kind = node.kind();
+        match kind {
+            "class_interface" | "class_implementation" | "protocol_declaration" => {
+                let identifiers: Vec<String> = direct_identifiers(node, self.source);
+                if let Some(name) = identifiers.first() {
+                    let loc = node_location(node);
+                    let id = make_id(&[&self.file_id, name]);
+                    if kind == "protocol_declaration" {
+                        if self.used_ids.insert(id.clone()) {
+                            let label = format!("<{name}>");
+                            add_contained_node(
+                                self.batch,
+                                code_node(id.clone(), label, self.source_file, &loc, "class"),
+                                parent_id,
+                                "contains",
+                                self.source_file,
+                                &loc,
+                            );
+                        }
+                    } else if self.used_ids.insert(id.clone()) {
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), name, self.source_file, &loc, "class"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
+                    }
+                    register_symbol(&mut self.symbols, name, &id);
+                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    let mut cursor = node.walk();
+                    for child in node.children(&mut cursor) {
+                        self.collect_defs(child, &id);
+                    }
+                    return;
+                }
+            }
+            "method_declaration" | "method_definition" => {
+                let mut prefix = '-';
+                let mut names = Vec::new();
                 let mut cursor = node.walk();
                 for child in node.children(&mut cursor) {
-                    self.collect_defs(child, &id);
+                    match child.kind() {
+                        "+" => prefix = '+',
+                        "-" => prefix = '-',
+                        "identifier" => names.push(node_text(child, self.source).trim().to_string()),
+                        _ => {}
+                    }
+                }
+                let method_name = names.concat();
+                if !method_name.is_empty() {
+                    let loc = node_location(node);
+                    let id = make_id(&[parent_id, &method_name]);
+                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    if self.used_ids.insert(id.clone()) {
+                        let label = format!("{prefix}{method_name}");
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), label, self.source_file, &loc, "function"),
+                            parent_id,
+                            "method",
+                            self.source_file,
+                            &loc,
+                        );
+                    }
+                    register_symbol(&mut self.symbols, &method_name, &id);
                 }
                 return;
             }
+            "function_definition" => {
+                if let Some(name) = first_identifier(node, self.source) {
+                    let loc = node_location(node);
+                    let id = make_id(&[parent_id, &name]);
+                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    if self.used_ids.insert(id.clone()) {
+                        add_contained_node(
+                            self.batch,
+                            code_node(id.clone(), &name, self.source_file, &loc, "function"),
+                            parent_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
+                    }
+                    register_symbol(&mut self.symbols, &name, &id);
+                }
+                return;
+            }
+            _ => {}
         }
 
         let mut cursor = node.walk();
@@ -188,6 +251,20 @@ impl ObjCContext<'_, '_> {
     }
 }
 
+fn direct_identifiers(node: Node<'_>, source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "identifier" {
+            let txt = node_text(child, source).trim();
+            if !txt.is_empty() {
+                out.push(txt.to_string());
+            }
+        }
+    }
+    out
+}
+
 fn first_identifier(node: Node<'_>, source: &str) -> Option<String> {
     if node.kind() == "identifier" {
         let txt = node_text(node, source).trim();
@@ -228,7 +305,7 @@ mod tests {
 "#;
         let batch = extract("ios/AppDelegate.m", src);
         assert!(batch.nodes.iter().any(|n| n.label == "AppDelegate"));
-        assert!(batch.nodes.iter().any(|n| n.label == "startApp"));
+        assert!(batch.nodes.iter().any(|n| n.label == "-startApp"));
         assert!(batch
             .edges
             .iter()

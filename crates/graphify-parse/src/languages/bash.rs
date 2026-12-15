@@ -6,7 +6,7 @@ use graphify_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, file_stem_id, flush_pending, import_edge,
+    add_contained_node, basename, code_node, flush_pending, import_edge,
     last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
 };
 
@@ -41,13 +41,20 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     };
 
     let mut batch = ExtractionBatch::new();
-    let file_id = file_stem_id(source_file);
+    let file_id = make_id(&[source_file]);
     batch.push_node(code_node(
         file_id.clone(),
         basename(source_file),
         source_file,
         "L1",
         "file",
+    ));
+    batch.push_node(code_node(
+        format!("{file_id}__entry"),
+        format!("{} script", basename(source_file)),
+        source_file,
+        "L1",
+        "bash_entrypoint",
     ));
 
     let mut ctx = BashContext {
@@ -103,9 +110,10 @@ impl BashContext<'_, '_> {
                     register_symbol(&mut self.symbols, name, &id);
                     self.def_ids
                         .insert((node.start_byte(), node.end_byte()), id.clone());
+                    let label = format!("{name}()");
                     add_contained_node(
                         self.batch,
-                        code_node(id.clone(), name, self.source_file, &loc, "function"),
+                        code_node(id.clone(), label, self.source_file, &loc, "function"),
                         parent_id,
                         "contains",
                         self.source_file,
@@ -132,6 +140,36 @@ impl BashContext<'_, '_> {
             .get(&(node.start_byte(), node.end_byte()))
             .cloned()
             .unwrap_or_else(|| current_scope.to_string());
+
+        if node.kind() == "declaration_command"
+            && node
+                .parent()
+                .map(|parent| parent.kind() == "program")
+                .unwrap_or(false)
+        {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.kind() != "variable_assignment" {
+                    continue;
+                }
+                if let Some(name_node) = child.child_by_field_name("name") {
+                    let var = node_text(name_node, self.source).trim();
+                    if !var.is_empty() {
+                        let line = child.start_position().row + 1;
+                        let loc = node_location(child);
+                        let id = self.fresh_id(make_id(&[self.file_id.as_str(), var]), line);
+                        add_contained_node(
+                            self.batch,
+                            code_node(id, var, self.source_file, &loc, "variable"),
+                            &self.file_id,
+                            "contains",
+                            self.source_file,
+                            &loc,
+                        );
+                    }
+                }
+            }
+        }
 
         if node.kind() == "command" {
             if let Some(name_node) = node.child_by_field_name("name") {
@@ -203,15 +241,15 @@ run_build
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.id == "scripts_build" && n.node_type.as_deref() == Some("file")));
+            .any(|n| n.id == "scripts_build_sh" && n.node_type.as_deref() == Some("file")));
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "setup" && n.node_type.as_deref() == Some("function")));
+            .any(|n| n.label == "setup()" && n.node_type.as_deref() == Some("function")));
         assert!(batch
             .nodes
             .iter()
-            .any(|n| n.label == "run_build" && n.node_type.as_deref() == Some("function")));
+            .any(|n| n.label == "run_build()" && n.node_type.as_deref() == Some("function")));
         assert!(batch
             .edges
             .iter()
@@ -219,7 +257,7 @@ run_build
         assert!(batch
             .edges
             .iter()
-            .any(|e| e.relation == "calls" && e.target == "scripts_build_setup"));
+            .any(|e| e.relation == "calls" && e.target == "scripts_build_sh_setup"));
         assert!(batch
             .edges
             .iter()
