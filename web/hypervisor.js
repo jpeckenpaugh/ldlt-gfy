@@ -1,0 +1,283 @@
+/*
+ * Graphify WASM hypervisor.
+ *
+ * Zero-dependency bridge between the browser host and `graphify_wasm.wasm`.
+ * Exposes a classic global (`GraphifyHypervisor`) so it can be loaded by a
+ * plain <script> tag on the main thread or with importScripts() in a worker,
+ * and is also exported via module.exports for Node-based smoke tests.
+ */
+(function (root) {
+  "use strict";
+
+  var OPFS_FILE = "graph.bin";
+
+  function defaultWasmUrl() {
+    try {
+      if (typeof document !== "undefined" && document.currentScript && document.currentScript.src) {
+        return new URL("./graphify_wasm.wasm", document.currentScript.src).href;
+      }
+    } catch (_err) {
+      /* fall through */
+    }
+    return "./graphify_wasm.wasm";
+  }
+
+  function toUint8Array(value) {
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    throw new TypeError("Expected bytes as Uint8Array or ArrayBuffer");
+  }
+
+  function GraphifyHypervisor(options) {
+    options = options || {};
+    this.wasmUrl = options.wasmUrl || defaultWasmUrl();
+    this.exports = null;
+    this.memory = null;
+    this._initPromise = null;
+    this._ready = false;
+  }
+
+  GraphifyHypervisor.prototype.init = function () {
+    if (this._ready) return Promise.resolve(this);
+    if (this._initPromise) return this._initPromise;
+
+    var self = this;
+    var url = this.wasmUrl;
+
+    function finish(instance) {
+      var ex = instance.exports || instance;
+      if (!ex.memory || !ex.wasm_alloc || !ex.graph_load_bin) {
+        throw new Error("graphify_wasm.wasm is missing required exports");
+      }
+      self.exports = ex;
+      self.memory = ex.memory;
+      self._ready = true;
+      return self;
+    }
+
+    this._initPromise = (typeof WebAssembly.instantiateStreaming === "function"
+      ? WebAssembly.instantiateStreaming(fetch(url), {})
+          .then(finish)
+          .catch(function () {
+            return fetch(url)
+              .then(function (response) {
+                if (!response.ok) {
+                  throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+                }
+                return response.arrayBuffer();
+              })
+              .then(function (buffer) {
+                return WebAssembly.instantiate(buffer, {});
+              })
+              .then(finish);
+          })
+      : fetch(url)
+          .then(function (response) {
+            if (!response.ok) {
+              throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+            }
+            return response.arrayBuffer();
+          })
+          .then(function (buffer) {
+            return WebAssembly.instantiate(buffer, {});
+          })
+          .then(finish)
+    ).catch(function (err) {
+      self._initPromise = null;
+      self._ready = false;
+      throw err;
+    });
+
+    return this._initPromise;
+  };
+
+  GraphifyHypervisor.prototype._requireReady = function () {
+    if (!this._ready || !this.exports) {
+      throw new Error("Hypervisor not initialized; call init() first");
+    }
+    return this.exports;
+  };
+
+  GraphifyHypervisor.prototype._withBytes = function (bytes, callback) {
+    var ex = this._requireReady();
+    var len = bytes.length;
+    var allocLen = Math.max(1, len);
+    var ptr = ex.wasm_alloc(allocLen) >>> 0;
+    if (!ptr) throw new Error("wasm_alloc failed");
+    try {
+      if (len > 0) {
+        new Uint8Array(this.memory.buffer, ptr, len).set(bytes);
+      }
+      return callback(ptr, len);
+    } finally {
+      ex.wasm_free(ptr, allocLen);
+    }
+  };
+
+  /** Load graph.bin bytes into the WASM guest. Returns 0 on success. */
+  GraphifyHypervisor.prototype.loadGraphBin = function (bytes) {
+    var input = toUint8Array(bytes);
+    var ex = this._requireReady();
+    return this._withBytes(input, function (ptr, len) {
+      return ex.graph_load_bin(ptr, len) | 0;
+    });
+  };
+
+  GraphifyHypervisor.prototype.nodeCount = function () {
+    if (!this._ready) return 0;
+    return this.exports.graph_node_count() >>> 0;
+  };
+
+  GraphifyHypervisor.prototype.edgeCount = function () {
+    if (!this._ready) return 0;
+    return this.exports.graph_edge_count() >>> 0;
+  };
+
+  GraphifyHypervisor.prototype.communityCount = function () {
+    if (!this._ready) return 0;
+    return this.exports.graph_community_count() >>> 0;
+  };
+
+  GraphifyHypervisor.prototype.stepLayout = function (steps) {
+    var ex = this._requireReady();
+    ex.graph_step_layout((steps == null ? 1 : steps) >>> 0);
+  };
+
+  /** Select a node by dense index; negative clears selection. Returns 0 on success. */
+  GraphifyHypervisor.prototype.selectNode = function (nodeId) {
+    if (!this._ready || typeof this.exports.graph_select_node !== "function") return -1;
+    return this.exports.graph_select_node(nodeId | 0) | 0;
+  };
+
+  /**
+   * Render the graph into WASM memory and copy rgba8888 pixels into a
+   * caller-provided ImageData. Returns true if pixels were written.
+   */
+  GraphifyHypervisor.prototype.renderToImageData = function (width, height, zoom, panX, panY, imageData) {
+    var ex = this._requireReady();
+    var w = width >>> 0;
+    var h = height >>> 0;
+    if (!w || !h) return false;
+    var ptr = ex.graph_render_rgba(
+      w,
+      h,
+      Math.fround(zoom == null ? 1.0 : zoom),
+      Math.fround(panX == null ? 0.0 : panX),
+      Math.fround(panY == null ? 0.0 : panY)
+    ) >>> 0;
+    if (!ptr) return false;
+    var byteLength = w * h * 4;
+    var pixels = new Uint8Array(this.memory.buffer, ptr, byteLength);
+    if (imageData && imageData.data) {
+      if (imageData.width !== w || imageData.height !== h) return false;
+      imageData.data.set(pixels);
+      return true;
+    }
+    return pixels;
+  };
+
+  /** Render and return an independent rgba8888 Uint8ClampedArray copy. */
+  GraphifyHypervisor.prototype.renderRgba = function (width, height, zoom, panX, panY) {
+    var pixels = this.renderToImageData(width, height, zoom, panX, panY, null);
+    if (!pixels) return null;
+    return new Uint8ClampedArray(pixels);
+  };
+
+  /**
+   * Run a query and return the parsed JSON result, or null if unavailable.
+   * The guest returns `(ptr << 32) | len` as an unsigned 64-bit integer.
+   */
+  GraphifyHypervisor.prototype.queryJson = function (term, depth, budget) {
+    var ex = this._requireReady();
+    var utf8 = new TextEncoder().encode(String(term == null ? "" : term));
+    var text = this._withBytes(utf8, function (ptr, len) {
+      var packed = ex.graph_query_json(
+        ptr,
+        len,
+        (depth == null ? 2 : depth) >>> 0,
+        (budget == null ? 256 : budget) >>> 0
+      );
+      if (packed === 0 || packed === 0n) return null;
+      var value = typeof packed === "bigint" ? packed : BigInt(packed);
+      var low = Number(value & 0xffffffffn);
+      var high = Number((value >> 32n) & 0xffffffffn);
+      if (!low || !high) return null;
+      var bytes = new Uint8Array(this.memory.buffer, high, low);
+      var result = new TextDecoder().decode(bytes);
+      ex.wasm_free(high, low);
+      return result;
+    });
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  function getStorageManager() {
+    if (typeof navigator !== "undefined" && navigator.storage) return navigator.storage;
+    if (root && root.navigator && root.navigator.storage) return root.navigator.storage;
+    return null;
+  }
+
+  GraphifyHypervisor.prototype._opfsRoot = function () {
+    var storage = getStorageManager();
+    if (!storage || typeof storage.getDirectory !== "function") {
+      return Promise.reject(new Error("OPFS is not supported in this browser"));
+    }
+    return storage.getDirectory();
+  };
+
+  /** Persist graph.bin into the Origin Private File System. */
+  GraphifyHypervisor.prototype.saveGraphBin = function (bytes) {
+    var input = toUint8Array(bytes);
+    return this._opfsRoot().then(function (dir) {
+      return dir.getFileHandle(OPFS_FILE, { create: true });
+    }).then(function (handle) {
+      return handle.createWritable();
+    }).then(function (writable) {
+      return writable.write(input).then(function () {
+        return writable.close();
+      });
+    });
+  };
+
+  /** Restore graph.bin from OPFS, resolving null if the cache is missing. */
+  GraphifyHypervisor.prototype.loadGraphBinFromOpfs = function () {
+    return this._opfsRoot().then(function (dir) {
+      return dir.getFileHandle(OPFS_FILE);
+    }).then(function (handle) {
+      return handle.getFile();
+    }).then(function (file) {
+      return file.arrayBuffer();
+    }).then(function (buffer) {
+      return new Uint8Array(buffer);
+    }).catch(function (err) {
+      if (err && (err.name === "NotFoundError" || err.name === "TypeMismatchError")) {
+        return null;
+      }
+      throw err;
+    });
+  };
+
+  GraphifyHypervisor.prototype.deleteGraphBinFromOpfs = function () {
+    return this._opfsRoot().then(function (dir) {
+      if (typeof dir.removeEntry !== "function") return undefined;
+      return dir.removeEntry(OPFS_FILE).catch(function (err) {
+        if (err && err.name === "NotFoundError") return undefined;
+        throw err;
+      });
+    });
+  };
+
+  GraphifyHypervisor.OPFS_FILE = OPFS_FILE;
+  root.GraphifyHypervisor = GraphifyHypervisor;
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = GraphifyHypervisor;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : self);
