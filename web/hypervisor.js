@@ -47,9 +47,12 @@
     var self = this;
     var url = this.wasmUrl;
 
-    function finish(instance) {
-      var ex = instance.exports || instance;
-      if (!ex.memory || !ex.wasm_alloc || !ex.graph_load_bin) {
+    function finish(result) {
+      // Both instantiateStreaming() and instantiate(buffer) resolve to
+      // `{ module, instance }`; unwrap the actual WebAssembly.Instance.
+      var instance = result && result.instance ? result.instance : result;
+      var ex = instance && (instance.exports || instance);
+      if (!ex || !ex.memory || !ex.wasm_alloc || !ex.graph_load_bin) {
         throw new Error("graphify_wasm.wasm is missing required exports");
       }
       self.exports = ex;
