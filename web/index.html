@@ -49,7 +49,7 @@
     letter-spacing: 0.04em;
     font-weight: 600;
   }
-  button, label.file-btn {
+  button, label.file-btn, select {
     appearance: none;
     border: 1px solid var(--panel-border);
     border-radius: 6px;
@@ -59,8 +59,10 @@
     font: inherit;
     cursor: pointer;
   }
-  button:hover, label.file-btn:hover { border-color: var(--accent); background: #223048; }
-  button:disabled { opacity: 0.45; cursor: default; }
+  button:hover, label.file-btn:hover, select:hover { border-color: var(--accent); background: #223048; }
+  button:disabled, select:disabled { opacity: 0.45; cursor: default; }
+  select { min-width: 220px; }
+  select:focus { outline: none; border-color: var(--accent); }
   input[type="file"] { display: none; }
   main {
     position: relative;
@@ -187,7 +189,10 @@
 <div id="app">
   <header>
     <h1>Graphify Explorer</h1>
-    <label class="file-btn" for="file-input">Load graph.bin</label>
+    <select id="snapshot-select" aria-label="Local snapshots">
+      <option value="./snapshots/graphify.bin">graphify (20,782 nodes)</option>
+    </select>
+    <label class="file-btn" for="file-input">Load local .bin</label>
     <input id="file-input" type="file" accept=".bin,application/octet-stream">
     <button id="restore-opfs" type="button">Restore OPFS cache</button>
     <button id="reset-view" type="button">Reset view</button>
@@ -226,6 +231,7 @@
   var canvas = document.getElementById("graph-canvas");
   var ctx = canvas.getContext("2d");
   var statusEl = document.getElementById("status");
+  var snapshotSelect = document.getElementById("snapshot-select");
   var fileInput = document.getElementById("file-input");
   var restoreBtn = document.getElementById("restore-opfs");
   var resetBtn = document.getElementById("reset-view");
@@ -324,6 +330,65 @@
     return true;
   }
 
+  function setSnapshotOptions(list) {
+    snapshotSelect.innerHTML = "";
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      var option = document.createElement("option");
+      option.value = item.url;
+      option.textContent = item.name || item.url;
+      snapshotSelect.appendChild(option);
+    }
+  }
+
+  function loadSnapshot(url, label) {
+    setStatus("Loading " + label + "…");
+    return fetch(url).then(function (response) {
+      if (!response.ok) {
+        throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+      }
+      return response.arrayBuffer();
+    }).then(function (buffer) {
+      return loadBytes(new Uint8Array(buffer), label);
+    }).catch(function (err) {
+      setStatus("Could not load " + label + ": " + (err && err.message ? err.message : err), true);
+      return false;
+    });
+  }
+
+  function loadSelectedSnapshot() {
+    var url = snapshotSelect.value;
+    if (!url) return;
+    var option = snapshotSelect.options[snapshotSelect.selectedIndex];
+    var label = option ? option.textContent : url;
+    loadSnapshot(url, label);
+  }
+
+  function initSnapshots() {
+    return fetch("./snapshots/manifest.json").then(function (response) {
+      if (!response.ok) {
+        throw new Error("Failed to fetch snapshot manifest (" + response.status + ")");
+      }
+      return response.json();
+    }).then(function (list) {
+      if (!Array.isArray(list)) throw new Error("Invalid snapshot manifest");
+      var valid = list.filter(function (item) {
+        return item && typeof item.url === "string" && item.url.length > 0;
+      });
+      if (valid.length === 0) throw new Error("Snapshot manifest is empty");
+      return valid;
+    }).catch(function () {
+      return [{ name: "graphify (20,782 nodes)", url: "./snapshots/graphify.bin" }];
+    }).then(function (list) {
+      setSnapshotOptions(list);
+      if (list.length > 0) {
+        snapshotSelect.value = list[0].url;
+        return loadSnapshot(list[0].url, list[0].name || list[0].url);
+      }
+      return false;
+    });
+  }
+
   function storeInOpfs(bytes) {
     return hypervisor.saveGraphBin(bytes).then(function () {
       setStatus(statusText + "\nSaved copy to OPFS cache.");
@@ -374,6 +439,8 @@
   }, { passive: false });
 
   canvas.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+
+  snapshotSelect.addEventListener("change", loadSelectedSnapshot);
 
   resetBtn.addEventListener("click", function () {
     zoom = 1.0;
@@ -483,9 +550,10 @@
   window.addEventListener("resize", function () { dirty = true; });
 
   hypervisor.init().then(function () {
-    setStatus("WASM ready. Load a graph.bin snapshot or restore from OPFS.");
+    setStatus("WASM ready. Loading snapshot…");
     updateMetrics();
     window.requestAnimationFrame(frame);
+    return initSnapshots();
   }).catch(function (err) {
     setStatus("WASM init failed: " + (err && err.message ? err.message : err), true);
   });
