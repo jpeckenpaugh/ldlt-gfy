@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use graphify_core::abi::HostAbi;
@@ -40,43 +40,33 @@ fn main() -> ExitCode {
             }
         }
         Some("build") => {
-            let rest = &args[1..];
-            let mut repo_dir: Option<&str> = None;
-            let mut out_dir: Option<&str> = None;
-            let mut i = 0;
-            while i < rest.len() {
-                let arg = rest[i].as_str();
-                if arg == "--out" {
-                    if i + 1 >= rest.len() {
-                        eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
-                        return ExitCode::from(2);
-                    }
-                    if out_dir.is_some() {
-                        eprintln!("duplicate --out option");
-                        return ExitCode::from(2);
-                    }
-                    out_dir = Some(rest[i + 1].as_str());
-                    i += 2;
-                } else if arg.starts_with("--") {
-                    eprintln!("unknown option: {arg}");
-                    return ExitCode::from(2);
-                } else if repo_dir.is_none() {
-                    repo_dir = Some(arg);
-                    i += 1;
-                } else {
-                    eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
+            let (repo_dir, out_dir) = match parse_repo_out_args("build", &args[1..]) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    eprintln!("{err}");
                     return ExitCode::from(2);
                 }
-            }
-            let Some(repo_dir) = repo_dir else {
-                eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
-                return ExitCode::from(2);
             };
-            let out_dir = out_dir.unwrap_or("graphify-out");
             match build(repo_dir, out_dir) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("build failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("update") => {
+            let (repo_dir, out_dir) = match parse_repo_out_args("update", &args[1..]) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::from(2);
+                }
+            };
+            match update(repo_dir, out_dir) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("update failed: {err}");
                     ExitCode::FAILURE
                 }
             }
@@ -136,7 +126,7 @@ fn main() -> ExitCode {
 // Extraction DTOs (serde lives in the CLI host; graphify-core stays no_std).
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct ExtractionBatchDto {
     #[serde(default)]
     nodes: Vec<RawNodeDto>,
@@ -150,7 +140,7 @@ struct ExtractionBatchDto {
     output_tokens: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct RawNodeDto {
     #[serde(default)]
     id: String,
@@ -170,7 +160,7 @@ struct RawNodeDto {
     metadata: Option<BTreeMap<String, Value>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct RawEdgeDto {
     #[serde(default)]
     source: String,
@@ -202,7 +192,7 @@ struct RawEdgeDto {
     metadata: Option<BTreeMap<String, Value>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct RawHyperedgeDto {
     #[serde(default)]
     id: Option<String>,
@@ -251,6 +241,95 @@ fn convert_metadata(metadata: Option<BTreeMap<String, Value>>) -> Option<RawMeta
             .map(|(k, v)| (k, convert_value(v)))
             .collect()
     })
+}
+
+fn raw_value_to_json(value: &RawValue) -> Value {
+    match value {
+        RawValue::Null => Value::Null,
+        RawValue::Bool(v) => Value::Bool(*v),
+        RawValue::Int(i) => Value::Number(serde_json::Number::from(*i)),
+        RawValue::Float(f) => serde_json::Number::from_f64(*f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        RawValue::String(s) => Value::String(s.clone()),
+        RawValue::List(items) => Value::Array(items.iter().map(raw_value_to_json).collect()),
+        RawValue::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), raw_value_to_json(v)))
+                .collect(),
+        ),
+    }
+}
+
+fn raw_metadata_to_json(metadata: Option<&RawMetadata>) -> Option<BTreeMap<String, Value>> {
+    metadata.map(|map| {
+        map.iter()
+            .map(|(k, v)| (k.clone(), raw_value_to_json(v)))
+            .collect()
+    })
+}
+
+impl From<&RawNode> for RawNodeDto {
+    fn from(node: &RawNode) -> Self {
+        RawNodeDto {
+            id: node.id.clone(),
+            label: node.label.clone(),
+            file_type: node.file_type.clone(),
+            source_file: node.source_file.clone(),
+            source_location: node.source_location.clone(),
+            origin: node.origin.clone(),
+            node_type: node.node_type.clone(),
+            metadata: raw_metadata_to_json(node.metadata.as_ref()),
+        }
+    }
+}
+
+impl From<&RawEdge> for RawEdgeDto {
+    fn from(edge: &RawEdge) -> Self {
+        RawEdgeDto {
+            source: edge.source.clone(),
+            target: edge.target.clone(),
+            relation: edge.relation.clone(),
+            confidence: edge.confidence.clone(),
+            source_file: edge.source_file.clone(),
+            source_location: edge.source_location.clone(),
+            origin: edge.origin.clone(),
+            weight: edge.weight,
+            context: edge.context.clone(),
+            also_seen: edge.also_seen.iter().cloned().map(Value::String).collect(),
+            confidence_score: edge.confidence_score,
+            type_only: edge.type_only,
+            deferred: edge.deferred,
+            metadata: raw_metadata_to_json(edge.metadata.as_ref()),
+        }
+    }
+}
+
+impl From<&RawHyperedge> for RawHyperedgeDto {
+    fn from(hyperedge: &RawHyperedge) -> Self {
+        RawHyperedgeDto {
+            id: hyperedge.id.clone(),
+            nodes: hyperedge.nodes.clone(),
+            relation: hyperedge.relation.clone(),
+            confidence: hyperedge.confidence.clone(),
+            source_file: hyperedge.source_file.clone(),
+            source_location: hyperedge.source_location.clone(),
+            origin: hyperedge.origin.clone(),
+            metadata: raw_metadata_to_json(hyperedge.metadata.as_ref()),
+        }
+    }
+}
+
+impl From<&ExtractionBatch> for ExtractionBatchDto {
+    fn from(batch: &ExtractionBatch) -> Self {
+        ExtractionBatchDto {
+            nodes: batch.nodes.iter().map(RawNodeDto::from).collect(),
+            edges: batch.edges.iter().map(RawEdgeDto::from).collect(),
+            hyperedges: batch.hyperedges.iter().map(RawHyperedgeDto::from).collect(),
+            input_tokens: batch.input_tokens,
+            output_tokens: batch.output_tokens,
+        }
+    }
 }
 
 impl From<RawNodeDto> for RawNode {
@@ -358,7 +437,7 @@ struct OracleLinkDto {
 }
 
 // ---------------------------------------------------------------------------
-// build command.
+// build & update commands.
 // ---------------------------------------------------------------------------
 
 const SKIP_DIRS: &[&str] = &[
@@ -371,6 +450,119 @@ const SKIP_DIRS: &[&str] = &[
     "build",
 ];
 
+fn parse_repo_out_args<'a>(subcmd: &str, rest: &'a [String]) -> Result<(&'a str, &'a str), String> {
+    let usage = format!("usage: graphify-cli {subcmd} <repo_dir> [--out <out_dir>]");
+    let mut repo_dir: Option<&str> = None;
+    let mut out_dir: Option<&str> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = rest[i].as_str();
+        if arg == "--out" {
+            if i + 1 >= rest.len() {
+                return Err(usage);
+            }
+            if out_dir.is_some() {
+                return Err("duplicate --out option".to_string());
+            }
+            out_dir = Some(rest[i + 1].as_str());
+            i += 2;
+        } else if arg.starts_with("--") {
+            return Err(format!("unknown option: {arg}"));
+        } else if repo_dir.is_none() {
+            repo_dir = Some(arg);
+            i += 1;
+        } else {
+            return Err(usage);
+        }
+    }
+    let repo_dir = repo_dir.ok_or(usage)?;
+    let out_dir = out_dir.unwrap_or("graphify-out");
+    Ok((repo_dir, out_dir))
+}
+
+fn hash_content(bytes: &[u8]) -> String {
+    const FNV_OFFSET_BASIS: u128 = 0x6c62272e07bb014262b821756295c58d;
+    const FNV_PRIME: u128 = 0x0000000001000000000000000000013b;
+    let mut hash = FNV_OFFSET_BASIS;
+    for &b in bytes {
+        hash ^= b as u128;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("fnv1a128:{hash:032x}")
+}
+
+fn merge_batches(cache: &BTreeMap<String, ExtractionBatch>) -> ExtractionBatch {
+    let mut merged = ExtractionBatch::new();
+    for extracted in cache.values() {
+        merged.nodes.extend(extracted.nodes.iter().cloned());
+        merged.edges.extend(extracted.edges.iter().cloned());
+        merged
+            .hyperedges
+            .extend(extracted.hyperedges.iter().cloned());
+        merged.input_tokens += extracted.input_tokens;
+        merged.output_tokens += extracted.output_tokens;
+    }
+    merged
+}
+
+struct OutputPaths {
+    bin_path: PathBuf,
+    json_path: PathBuf,
+    manifest_path: PathBuf,
+    cache_path: PathBuf,
+}
+
+fn write_outputs(
+    out_dir: &str,
+    arena: &GraphArena,
+    manifest: &BTreeMap<String, String>,
+    cache: &BTreeMap<String, ExtractionBatch>,
+) -> Result<OutputPaths, String> {
+    fs::create_dir_all(out_dir).map_err(|e| format!("failed to create {out_dir}: {e}"))?;
+    let out_path = Path::new(out_dir);
+    let bin_path = out_path.join("graph.bin");
+    let json_path = out_path.join("graph.json");
+    let manifest_path = out_path.join("manifest.json");
+    let cache_path = out_path.join("extractions-cache.json");
+
+    fs::write(&bin_path, codec::encode(arena))
+        .map_err(|e| format!("failed to write {}: {e}", bin_path.display()))?;
+    fs::write(&json_path, codec::emit_graph_json(arena))
+        .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
+
+    let manifest_json = serde_json::to_string_pretty(manifest)
+        .map_err(|e| format!("failed to serialize manifest: {e}"))?;
+    fs::write(&manifest_path, manifest_json)
+        .map_err(|e| format!("failed to write {}: {e}", manifest_path.display()))?;
+
+    let cache_dto: BTreeMap<&String, ExtractionBatchDto> = cache
+        .iter()
+        .map(|(k, v)| (k, ExtractionBatchDto::from(v)))
+        .collect();
+    let cache_json = serde_json::to_string_pretty(&cache_dto)
+        .map_err(|e| format!("failed to serialize extractions cache: {e}"))?;
+    fs::write(&cache_path, cache_json)
+        .map_err(|e| format!("failed to write {}: {e}", cache_path.display()))?;
+
+    Ok(OutputPaths {
+        bin_path,
+        json_path,
+        manifest_path,
+        cache_path,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UpdateStats {
+    total_files: usize,
+    reused_files: usize,
+    reparsed_files: usize,
+    removed_files: usize,
+    nodes: usize,
+    edges: usize,
+    communities: usize,
+}
+
 fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     let started = Instant::now();
     let repo_path = Path::new(repo_dir);
@@ -382,19 +574,18 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     walk_dir(repo_path, repo_path, &mut files)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut batch = ExtractionBatch::new();
-    let mut file_count = 0usize;
+    let mut manifest: BTreeMap<String, String> = BTreeMap::new();
+    let mut cache: BTreeMap<String, ExtractionBatch> = BTreeMap::new();
     for (rel_path, path) in &files {
         let source = fs::read_to_string(path)
             .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let hash = hash_content(source.as_bytes());
         let extracted = graphify_parse::extract_file(rel_path, &source);
-        batch.nodes.extend(extracted.nodes);
-        batch.edges.extend(extracted.edges);
-        batch.hyperedges.extend(extracted.hyperedges);
-        batch.input_tokens += extracted.input_tokens;
-        batch.output_tokens += extracted.output_tokens;
-        file_count += 1;
+        manifest.insert(rel_path.clone(), hash);
+        cache.insert(rel_path.clone(), extracted);
     }
+    let file_count = files.len();
+    let batch = merge_batches(&cache);
 
     let mut arena = GraphArena::new();
     let resolve_report = resolve::resolve_into(&mut arena, &batch);
@@ -402,13 +593,7 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     let god_nodes = analyze::god_nodes(&arena, 10);
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
-    fs::create_dir_all(out_dir).map_err(|e| format!("failed to create {out_dir}: {e}"))?;
-    let bin_path = Path::new(out_dir).join("graph.bin");
-    let json_path = Path::new(out_dir).join("graph.json");
-    fs::write(&bin_path, codec::encode(&arena))
-        .map_err(|e| format!("failed to write {}: {e}", bin_path.display()))?;
-    fs::write(&json_path, codec::emit_graph_json(&arena))
-        .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
+    let outputs = write_outputs(out_dir, &arena, &manifest, &cache)?;
 
     let elapsed = started.elapsed();
     println!("Graphify build complete");
@@ -440,9 +625,11 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
             .unwrap_or_else(|| "none".to_string())
     );
     println!(
-        "Output:     {} and {}",
-        bin_path.display(),
-        json_path.display()
+        "Output:     {}, {}, {}, {}",
+        outputs.bin_path.display(),
+        outputs.json_path.display(),
+        outputs.manifest_path.display(),
+        outputs.cache_path.display()
     );
     println!(
         "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
@@ -452,6 +639,143 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
         elapsed.as_secs_f64()
     );
     Ok(())
+}
+
+fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
+    let started = Instant::now();
+    let repo_path = Path::new(repo_dir);
+    if !repo_path.is_dir() {
+        return Err(format!("{repo_dir} is not a directory"));
+    }
+
+    let manifest_path = Path::new(out_dir).join("manifest.json");
+    let cache_path = Path::new(out_dir).join("extractions-cache.json");
+
+    let (old_manifest, mut old_cache): (
+        BTreeMap<String, String>,
+        BTreeMap<String, ExtractionBatch>,
+    ) = if manifest_path.exists() && cache_path.exists() {
+        let manifest_bytes = fs::read(&manifest_path)
+            .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
+        let manifest: BTreeMap<String, String> = serde_json::from_slice(&manifest_bytes)
+            .map_err(|e| format!("failed to parse {}: {e}", manifest_path.display()))?;
+
+        let cache_bytes = fs::read(&cache_path)
+            .map_err(|e| format!("failed to read {}: {e}", cache_path.display()))?;
+        let cache_dto: BTreeMap<String, ExtractionBatchDto> =
+            serde_json::from_slice(&cache_bytes)
+                .map_err(|e| format!("failed to parse {}: {e}", cache_path.display()))?;
+        let cache = cache_dto
+            .into_iter()
+            .map(|(k, v)| (k, ExtractionBatch::from(v)))
+            .collect();
+        (manifest, cache)
+    } else {
+        println!("Cache missing in {out_dir}; falling back to full build.");
+        (BTreeMap::new(), BTreeMap::new())
+    };
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    walk_dir(repo_path, repo_path, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut new_manifest: BTreeMap<String, String> = BTreeMap::new();
+    let mut new_cache: BTreeMap<String, ExtractionBatch> = BTreeMap::new();
+    let mut reused_files = 0usize;
+    let mut reparsed_files = 0usize;
+
+    for (rel_path, path) in &files {
+        let source = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let hash = hash_content(source.as_bytes());
+        if old_manifest.get(rel_path) == Some(&hash) {
+            if let Some(cached) = old_cache.remove(rel_path) {
+                new_manifest.insert(rel_path.clone(), hash);
+                new_cache.insert(rel_path.clone(), cached);
+                reused_files += 1;
+                continue;
+            }
+        }
+        let extracted = graphify_parse::extract_file(rel_path, &source);
+        new_manifest.insert(rel_path.clone(), hash);
+        new_cache.insert(rel_path.clone(), extracted);
+        reparsed_files += 1;
+    }
+
+    let removed_files = old_manifest
+        .keys()
+        .filter(|path| !new_manifest.contains_key(*path))
+        .count();
+
+    let batch = merge_batches(&new_cache);
+
+    let mut arena = GraphArena::new();
+    let resolve_report = resolve::resolve_into(&mut arena, &batch);
+    let cluster_result = cluster::cluster(&mut arena, 0);
+    let god_nodes = analyze::god_nodes(&arena, 10);
+    let bridge_count = analyze::all_bridge_edges(&arena).len();
+
+    let outputs = write_outputs(out_dir, &arena, &new_manifest, &new_cache)?;
+
+    let elapsed = started.elapsed();
+    println!("Graphify update complete");
+    println!("========================");
+    println!("Repository: {repo_dir}");
+    println!(
+        "Files:      {} ({} reused from cache, {} re-parsed, {} removed)",
+        files.len(),
+        reused_files,
+        reparsed_files,
+        removed_files
+    );
+    println!(
+        "Extracted:  {} nodes, {} edges, {} hyperedges",
+        batch.nodes.len(),
+        batch.edges.len(),
+        batch.hyperedges.len()
+    );
+    println!(
+        "Resolved:   +{} nodes, {} merged, +{} edges ({} merged, {} skipped)",
+        resolve_report.nodes_added,
+        resolve_report.nodes_merged,
+        resolve_report.edges_added,
+        resolve_report.edges_merged,
+        resolve_report.edges_skipped
+    );
+    println!(
+        "Clustered:  {} communities (modularity {:.4}); {} bridge edges; top god node: {}",
+        cluster_result.community_count,
+        cluster_result.modularity_after,
+        bridge_count,
+        god_nodes
+            .first()
+            .map(|g| format!("{} ({})", g.key, g.degree))
+            .unwrap_or_else(|| "none".to_string())
+    );
+    println!(
+        "Output:     {}, {}, {}, {}",
+        outputs.bin_path.display(),
+        outputs.json_path.display(),
+        outputs.manifest_path.display(),
+        outputs.cache_path.display()
+    );
+    println!(
+        "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
+        arena.nodes.len(),
+        arena.edges.len(),
+        cluster_result.community_count,
+        elapsed.as_secs_f64()
+    );
+
+    Ok(UpdateStats {
+        total_files: files.len(),
+        reused_files,
+        reparsed_files,
+        removed_files,
+        nodes: arena.nodes.len(),
+        edges: arena.edges.len(),
+        communities: cluster_result.community_count,
+    })
 }
 
 fn walk_dir(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
@@ -654,6 +978,7 @@ fn percent(matched: usize, total: usize) -> f64 {
 fn usage_text() -> &'static str {
     "usage: graphify-cli verify-oracle <extractions.json> <graph.json>\n\
             graphify-cli build <repo_dir> [--out <out_dir>]\n\
+            graphify-cli update <repo_dir> [--out <out_dir>]\n\
             graphify-cli query <graph.bin> <term> [--depth N] [--budget N]\n\
             graphify-cli path <graph.bin> <src> <dst>\n\
             graphify-cli explain <graph.bin> <node>\n\
@@ -891,6 +1216,99 @@ mod tests {
         let parsed: Value = serde_json::from_str(&exported).expect("valid json");
         assert!(parsed.get("nodes").is_some());
         assert!(parsed.get("links").is_some() || parsed.get("edges").is_some());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn incremental_update_reuses_unchanged_and_reparses_modified() {
+        let tmp = std::env::temp_dir().join("graphify_cli_incremental_update_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let repo = tmp.join("repo");
+        let out = tmp.join("out");
+        fs::create_dir_all(repo.join("src")).expect("create repo dir");
+
+        fs::write(
+            repo.join("src/a.py"),
+            "def alpha():\n    return 1\n",
+        )
+        .expect("write a.py");
+        fs::write(
+            repo.join("src/b.py"),
+            "def beta():\n    return 2\n",
+        )
+        .expect("write b.py");
+        fs::write(
+            repo.join("src/c.py"),
+            "def gamma():\n    return 3\n",
+        )
+        .expect("write c.py");
+
+        let repo_str = repo.to_str().unwrap();
+        let out_str = out.to_str().unwrap();
+
+        // 1. Initial full build writes graph.bin, graph.json, manifest.json, extractions-cache.json.
+        build(repo_str, out_str).expect("initial build");
+        assert!(out.join("graph.bin").exists());
+        assert!(out.join("graph.json").exists());
+        assert!(out.join("manifest.json").exists());
+        assert!(out.join("extractions-cache.json").exists());
+
+        let initial_graph = load_graph(out.join("graph.bin").to_str().unwrap()).expect("load graph");
+        let initial_labels: BTreeSet<String> = initial_graph
+            .nodes
+            .iter()
+            .filter_map(|n| initial_graph.resolve(n.label).map(str::to_string))
+            .collect();
+        assert!(initial_labels.iter().any(|l| l.contains("alpha")));
+        assert!(initial_labels.iter().any(|l| l.contains("beta")));
+        assert!(initial_labels.iter().any(|l| l.contains("gamma")));
+
+        // 2. Modify only src/b.py -> update should reuse 2 files and re-parse 1 file.
+        fs::write(
+            repo.join("src/b.py"),
+            "def beta_v2():\n    return alpha()\n",
+        )
+        .expect("modify b.py");
+
+        let stats = update(repo_str, out_str).expect("incremental update");
+        assert_eq!(stats.total_files, 3);
+        assert_eq!(stats.reused_files, 2);
+        assert_eq!(stats.reparsed_files, 1);
+        assert_eq!(stats.removed_files, 0);
+
+        let updated_graph = load_graph(out.join("graph.bin").to_str().unwrap()).expect("load updated graph");
+        let updated_labels: BTreeSet<String> = updated_graph
+            .nodes
+            .iter()
+            .filter_map(|n| updated_graph.resolve(n.label).map(str::to_string))
+            .collect();
+        assert!(updated_labels.iter().any(|l| l.contains("alpha")));
+        assert!(updated_labels.iter().any(|l| l.contains("beta_v2")));
+        assert!(!updated_labels.iter().any(|l| l == "beta()" || l == "beta"));
+        assert!(updated_labels.iter().any(|l| l.contains("gamma")));
+
+        // 3. Remove src/c.py -> update should reuse 2 files, re-parse 0, remove 1.
+        fs::remove_file(repo.join("src/c.py")).expect("remove c.py");
+        let stats_rm = update(repo_str, out_str).expect("update after remove");
+        assert_eq!(stats_rm.total_files, 2);
+        assert_eq!(stats_rm.reused_files, 2);
+        assert_eq!(stats_rm.reparsed_files, 0);
+        assert_eq!(stats_rm.removed_files, 1);
+
+        let cache_text = fs::read_to_string(out.join("extractions-cache.json")).expect("read cache");
+        let cache_map: BTreeMap<String, ExtractionBatchDto> =
+            serde_json::from_str(&cache_text).expect("parse cache");
+        assert!(!cache_map.contains_key("src/c.py"));
+        assert_eq!(cache_map.len(), 2);
+
+        // 4. Fallback to full build when manifest/cache is missing.
+        fs::remove_file(out.join("manifest.json")).expect("remove manifest");
+        let stats_fallback = update(repo_str, out_str).expect("update fallback");
+        assert_eq!(stats_fallback.total_files, 2);
+        assert_eq!(stats_fallback.reused_files, 0);
+        assert_eq!(stats_fallback.reparsed_files, 2);
+        assert!(out.join("manifest.json").exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }
