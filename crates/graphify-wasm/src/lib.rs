@@ -6,17 +6,18 @@
 //! remaining exports. All state lives in a single module-global instance; the
 //! WASM target is single-threaded, and a mutex keeps native tests safe.
 
+pub mod ingest;
 pub mod render;
 
 use std::alloc::{alloc, dealloc, Layout as AllocLayout};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ptr;
 use std::slice;
 use std::sync::{Mutex, MutexGuard};
 
 use graphify_core::analyze;
-use graphify_core::arena::{GraphArena, NodeId};
+use graphify_core::arena::{CommunityId, EdgeId, GraphArena, NodeId};
 use graphify_core::codec;
 use graphify_core::query;
 
@@ -28,6 +29,9 @@ struct WasmState {
     layout: Layout,
     renderer: Renderer,
     selected: Option<NodeId>,
+    community_filter: Option<CommunityId>,
+    path_nodes: Vec<NodeId>,
+    path_edges: Vec<EdgeId>,
 }
 
 impl Default for WasmState {
@@ -38,7 +42,28 @@ impl Default for WasmState {
             layout: Layout::new(0),
             renderer: Renderer::new(),
             selected: None,
+            community_filter: None,
+            path_nodes: Vec::new(),
+            path_edges: Vec::new(),
         }
+    }
+}
+
+impl WasmState {
+    fn recompute_active(&mut self) {
+        self.active = self
+            .graph
+            .as_ref()
+            .map(|graph| {
+                ActiveSubset::compute_filtered(
+                    graph,
+                    self.selected,
+                    self.community_filter,
+                    &self.path_nodes,
+                    &self.path_edges,
+                )
+            })
+            .unwrap_or_default();
     }
 }
 
@@ -105,6 +130,21 @@ pub extern "C" fn wasm_free(ptr: *mut u8, len: usize) {
     free_bytes(ptr, len);
 }
 
+fn set_loaded_graph(decoded: GraphArena) {
+    let node_count = decoded.nodes.len();
+    let active = ActiveSubset::compute(&decoded, None);
+    with_state(|state| {
+        state.graph = Some(decoded);
+        state.active = active;
+        state.layout.reset(node_count);
+        state.renderer = Renderer::new();
+        state.selected = None;
+        state.community_filter = None;
+        state.path_nodes.clear();
+        state.path_edges.clear();
+    });
+}
+
 /// Load a `graph.bin` snapshot from WASM linear memory.
 ///
 /// Returns `0` on success and a negative value on invalid input or decode
@@ -124,16 +164,34 @@ pub extern "C" fn graph_load_bin(ptr: *const u8, len: usize) -> i32 {
         Ok(graph) => graph,
         Err(_) => return -2,
     };
-    let node_count = decoded.nodes.len();
-    let active = ActiveSubset::compute(&decoded, None);
-    with_state(|state| {
-        state.graph = Some(decoded);
-        state.active = active;
-        state.layout.reset(node_count);
-        state.renderer = Renderer::new();
-        state.selected = None;
-    });
+    set_loaded_graph(decoded);
     0
+}
+
+/// Ingest a length-prefixed binary file bundle (from `web/ingest.js`), build
+/// `graph.bin`, load it into active WASM state, and return the `graph.bin`
+/// bytes packed as `(ptr << 32) | len` (caller frees with [`wasm_free`]).
+///
+/// Returns `0` on invalid input or ingestion/decode error.
+#[no_mangle]
+pub extern "C" fn graph_ingest_bundle(ptr: *const u8, len: usize) -> u64 {
+    if ptr.is_null() && len != 0 {
+        return 0;
+    }
+    let bytes: &[u8] = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: the host guarantees `ptr..ptr+len` is readable for the call.
+        unsafe { slice::from_raw_parts(ptr, len) }
+    };
+    let Ok(graph_bin) = ingest::ingest_file_bundle(bytes) else {
+        return 0;
+    };
+    let Ok(decoded) = codec::decode(&graph_bin) else {
+        return 0;
+    };
+    set_loaded_graph(decoded);
+    pack_bytes(&graph_bin)
 }
 
 /// Number of nodes in the currently loaded graph.
@@ -177,12 +235,11 @@ pub extern "C" fn graph_community_count() -> u32 {
 pub extern "C" fn graph_step_layout(steps: u32) {
     let steps = steps.min(10_000);
     with_state(|state| {
-        let Some(graph) = state.graph.as_ref() else {
+        let Some(node_count) = state.graph.as_ref().map(|graph| graph.nodes.len()) else {
             return;
         };
-        let node_count = graph.nodes.len();
-        if state.active.nodes().is_empty() && node_count > 0 {
-            state.active = ActiveSubset::compute(graph, state.selected);
+        if state.active.nodes().is_empty() && node_count > 0 && state.community_filter.is_none() {
+            state.recompute_active();
         }
         state.layout.ensure_size(node_count);
         state
@@ -199,11 +256,7 @@ pub extern "C" fn graph_select_node(node: i32) -> i32 {
     with_state(|state| {
         if node < 0 {
             state.selected = None;
-            state.active = state
-                .graph
-                .as_ref()
-                .map(|graph| ActiveSubset::compute(graph, None))
-                .unwrap_or_default();
+            state.recompute_active();
             return 0;
         }
         let Some(graph) = state.graph.as_ref() else {
@@ -214,7 +267,7 @@ pub extern "C" fn graph_select_node(node: i32) -> i32 {
             return -1;
         }
         state.selected = Some(id);
-        state.active = ActiveSubset::compute(graph, state.selected);
+        state.recompute_active();
         0
     })
 }
@@ -239,7 +292,7 @@ pub extern "C" fn graph_render_rgba(
             return ptr::null();
         };
         let selected = state.selected;
-        let pixels = state.renderer.render_active(
+        let pixels = state.renderer.render_active_with_path(
             graph,
             &state.layout,
             &state.active,
@@ -249,6 +302,8 @@ pub extern "C" fn graph_render_rgba(
             pan_x,
             pan_y,
             selected,
+            &state.path_nodes,
+            &state.path_edges,
         );
         if pixels.is_empty() {
             ptr::null()
@@ -295,12 +350,289 @@ pub extern "C" fn graph_pick_node(
             return -1;
         };
         state.selected = Some(id);
-        state.active = state
-            .graph
-            .as_ref()
-            .map(|graph| ActiveSubset::compute(graph, Some(id)))
-            .unwrap_or_default();
+        state.recompute_active();
         id.0 as i32
+    })
+}
+
+/// Hit-test a device-pixel coordinate without changing selection and return
+/// lightweight JSON `{id, label, file_path, degree, community}` packed as
+/// `(ptr << 32) | len`, or `0` when no active node is under the cursor.
+#[no_mangle]
+pub extern "C" fn graph_hover_node(
+    px: f32,
+    py: f32,
+    width: u32,
+    height: u32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> u64 {
+    let json = with_state(|state| {
+        let graph = state.graph.as_ref()?;
+        let id = render::pick_node(
+            graph,
+            &state.layout,
+            &state.active,
+            px,
+            py,
+            width,
+            height,
+            zoom,
+            pan_x,
+            pan_y,
+        )?;
+        hover_node_json_string(graph, id)
+    });
+    let Some(json) = json else {
+        return 0;
+    };
+    pack_json(&json)
+}
+
+fn hover_node_json_string(graph: &GraphArena, id: NodeId) -> Option<String> {
+    let node = graph.node(id)?;
+    let label = graph.resolve(node.label).unwrap_or("");
+    let file_path = graph.resolve(node.file_path).unwrap_or("");
+    let degree = node.degree_in.saturating_add(node.degree_out);
+    let mut out = String::new();
+    let _ = write!(out, "{{\"id\":{},\"label\":", node.id.0);
+    push_json_string(&mut out, label);
+    out.push_str(",\"file_path\":");
+    push_json_string(&mut out, file_path);
+    let _ = write!(
+        out,
+        ",\"degree\":{},\"community\":{}",
+        degree, node.community.0
+    );
+    if let Some(community_name) = graph.community_labels.get(&node.community) {
+        out.push_str(",\"community_name\":");
+        push_json_string(&mut out, community_name);
+    }
+    out.push('}');
+    Some(out)
+}
+
+/// Compute the shortest path between `src_id` and `dst_id`, highlight it in
+/// the renderer when found, and return packed JSON (`(ptr << 32) | len`).
+///
+/// Returns `0` if no graph is loaded or either node ID is out of range.
+#[no_mangle]
+pub extern "C" fn graph_path_json(src_id: u32, dst_id: u32) -> u64 {
+    let json = with_state(|state| {
+        let (node_count, path_result) = {
+            let graph = state.graph.as_ref()?;
+            let n = graph.nodes.len();
+            if (src_id as usize) >= n || (dst_id as usize) >= n {
+                return None;
+            }
+            (n, query::path(graph, NodeId(src_id), NodeId(dst_id)))
+        };
+        let _ = node_count;
+        match path_result {
+            Some(ref res) => {
+                state.path_nodes = res.nodes.clone();
+                state.path_edges = res.edges.clone();
+                state.recompute_active();
+                let graph = state.graph.as_ref()?;
+                Some(path_json_string(graph, src_id, dst_id, Some(res)))
+            }
+            None => {
+                state.path_nodes.clear();
+                state.path_edges.clear();
+                state.recompute_active();
+                let graph = state.graph.as_ref()?;
+                Some(path_json_string(graph, src_id, dst_id, None))
+            }
+        }
+    });
+    let Some(json) = json else {
+        return 0;
+    };
+    pack_json(&json)
+}
+
+/// Clear any active shortest-path highlight. Returns `0`.
+#[no_mangle]
+pub extern "C" fn graph_clear_path() -> i32 {
+    with_state(|state| {
+        state.path_nodes.clear();
+        state.path_edges.clear();
+        state.recompute_active();
+        0
+    })
+}
+
+fn path_json_string(
+    graph: &GraphArena,
+    src_id: u32,
+    dst_id: u32,
+    result: Option<&query::PathResult>,
+) -> String {
+    let mut out = String::new();
+    let Some(res) = result else {
+        let _ = write!(
+            out,
+            "{{\"found\":false,\"src\":{},\"dst\":{},\"hops\":0,\"cost\":0.0,\"nodes\":[],\"edges\":[],\"path\":[]}}",
+            src_id, dst_id
+        );
+        return out;
+    };
+
+    let _ = write!(
+        out,
+        "{{\"found\":true,\"src\":{},\"dst\":{},\"hops\":{},\"cost\":",
+        src_id, dst_id, res.hops
+    );
+    push_f32(&mut out, res.cost);
+    out.push_str(",\"weakest_provenance\":");
+    push_json_string(&mut out, res.weakest_provenance.as_str());
+    out.push_str(",\"min_weight\":");
+    push_f32(&mut out, res.min_weight);
+
+    out.push_str(",\"nodes\":[");
+    for (idx, &node_id) in res.nodes.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        if let Some(node) = graph.node(node_id) {
+            let key = graph.resolve(node.key).unwrap_or("");
+            let label = graph.resolve(node.label).unwrap_or("");
+            let file_path = graph.resolve(node.file_path).unwrap_or("");
+            let _ = write!(out, "{{\"id\":{},\"key\":", node.id.0);
+            push_json_string(&mut out, key);
+            out.push_str(",\"label\":");
+            push_json_string(&mut out, label);
+            out.push_str(",\"kind\":");
+            push_json_string(&mut out, node.kind.as_str());
+            out.push_str(",\"file_path\":");
+            push_json_string(&mut out, file_path);
+            let _ = write!(
+                out,
+                ",\"line_start\":{},\"community\":{}}}",
+                node.line_start, node.community.0
+            );
+        } else {
+            let _ = write!(out, "{{\"id\":{}}}", node_id.0);
+        }
+    }
+
+    out.push_str("],\"edges\":[");
+    for (idx, &edge_id) in res.edges.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{}", edge_id.0);
+    }
+
+    out.push_str("],\"path\":[");
+    for (idx, hop) in res.path.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let from_label = graph
+            .node(hop.from)
+            .and_then(|n| graph.resolve(n.label))
+            .unwrap_or("");
+        let to_label = graph
+            .node(hop.to)
+            .and_then(|n| graph.resolve(n.label))
+            .unwrap_or("");
+        let relation = graph
+            .edge(hop.edge)
+            .map(|e| e.relation.as_str())
+            .unwrap_or("related_to");
+        let _ = write!(
+            out,
+            "{{\"edge\":{},\"from\":{},\"from_label\":",
+            hop.edge.0, hop.from.0
+        );
+        push_json_string(&mut out, from_label);
+        let _ = write!(out, ",\"to\":{},\"to_label\":", hop.to.0);
+        push_json_string(&mut out, to_label);
+        out.push_str(",\"relation\":");
+        push_json_string(&mut out, relation);
+        out.push_str(",\"provenance\":");
+        push_json_string(&mut out, hop.provenance.as_str());
+        out.push_str(",\"weight\":");
+        push_f32(&mut out, hop.weight);
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Return the top communities by node count as packed JSON (`(ptr << 32) | len`).
+///
+/// Each item has `{id, label, node_count, color}` where `color` is the hex
+/// color matching `render::community_color`.
+#[no_mangle]
+pub extern "C" fn graph_communities_json(limit: u32) -> u64 {
+    if limit == 0 {
+        return 0;
+    }
+    let json = with_state(|state| {
+        let graph = state.graph.as_ref()?;
+        Some(communities_json_string(graph, limit as usize))
+    });
+    let Some(json) = json else {
+        return 0;
+    };
+    pack_json(&json)
+}
+
+fn communities_json_string(graph: &GraphArena, limit: usize) -> String {
+    let mut counts: BTreeMap<u32, u32> = BTreeMap::new();
+    for node in graph.nodes.iter() {
+        *counts.entry(node.community.0).or_insert(0) += 1;
+    }
+    let total = counts.len();
+    let mut entries: Vec<(u32, u32)> = counts.into_iter().collect();
+    entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    entries.truncate(limit);
+
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{{\"limit\":{},\"total\":{},\"communities\":[",
+        limit, total
+    );
+    for (idx, (cid, node_count)) in entries.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let fallback = format!("Community {}", cid);
+        let label = graph
+            .community_labels
+            .get(&CommunityId(*cid))
+            .map(String::as_str)
+            .unwrap_or(&fallback);
+        let color = render::community_color_hex(*cid);
+        let _ = write!(out, "{{\"id\":{},\"label\":", cid);
+        push_json_string(&mut out, label);
+        let _ = write!(out, ",\"node_count\":{},\"color\":", node_count);
+        push_json_string(&mut out, &color);
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Filter the active render subset to `community_id`, or clear the filter when
+/// `community_id < 0`. Returns `0` on success and `-1` if no graph is loaded.
+#[no_mangle]
+pub extern "C" fn graph_set_community_filter(community_id: i32) -> i32 {
+    with_state(|state| {
+        if state.graph.is_none() {
+            return -1;
+        }
+        state.community_filter = if community_id < 0 {
+            None
+        } else {
+            Some(CommunityId(community_id as u32))
+        };
+        state.recompute_active();
+        0
     })
 }
 
@@ -338,14 +670,18 @@ pub extern "C" fn graph_query_json(ptr: *const u8, len: usize, depth: u32, budge
     pack_json(&json)
 }
 
-fn pack_json(json: &str) -> u64 {
-    let out = alloc_bytes(json.as_bytes());
+fn pack_bytes(bytes: &[u8]) -> u64 {
+    let out = alloc_bytes(bytes);
     if out.is_null() {
         return 0;
     }
     let ptr_bits = out as usize as u64;
-    let len_bits = json.len() as u64 & 0xFFFF_FFFF;
+    let len_bits = bytes.len() as u64 & 0xFFFF_FFFF;
     (ptr_bits << 32) | len_bits
+}
+
+fn pack_json(json: &str) -> u64 {
+    pack_bytes(json.as_bytes())
 }
 
 /// Return the top-degree god nodes as packed JSON (`(ptr << 32) | len`).
@@ -614,6 +950,8 @@ mod tests {
     use super::*;
     use graphify_core::arena::{CommunityId, EdgeKind, NodeKind, Provenance};
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     fn sample_graph() -> GraphArena {
         let mut g = GraphArena::new();
         let a = g.add_node(
@@ -654,6 +992,7 @@ mod tests {
 
     #[test]
     fn wasm_exports_load_layout_render_select_and_query() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let g = sample_graph();
         let encoded = codec::encode(&g);
 
@@ -715,6 +1054,7 @@ mod tests {
 
     #[test]
     fn wasm_pick_node_selects_a_rendered_node() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let g = sample_graph();
         let encoded = codec::encode(&g);
         let buffer = wasm_alloc(encoded.len());
@@ -755,5 +1095,109 @@ mod tests {
         let bad = b"not a valid graph snapshot";
         assert!(graph_load_bin(bad.as_ptr(), bad.len()) < 0);
         assert_eq!(graph_load_bin(ptr::null(), 10), -1);
+    }
+
+    #[test]
+    fn path_communities_filter_and_hover_exports_work() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let g = sample_graph();
+        let encoded = codec::encode(&g);
+        let buffer = wasm_alloc(encoded.len());
+        assert!(!buffer.is_null());
+        // SAFETY: buffer has `encoded.len()` writable bytes.
+        unsafe {
+            ptr::copy_nonoverlapping(encoded.as_ptr(), buffer, encoded.len());
+        }
+        assert_eq!(graph_load_bin(buffer, encoded.len()), 0);
+        wasm_free(buffer, encoded.len());
+        graph_step_layout(4);
+
+        // Communities JSON
+        let comms = communities_json_string(&g, 10);
+        assert!(comms.contains("\"total\":2"));
+        assert!(comms.contains("\"id\":0,\"label\":\"core\",\"node_count\":2,\"color\":\"#4c9aff\""));
+        assert!(comms.contains("\"id\":1,\"label\":\"io\",\"node_count\":1,\"color\":\"#ff6b6b\""));
+        let packed_comms = graph_communities_json(10);
+        assert_ne!(packed_comms, 0);
+        assert_eq!((packed_comms & 0xFFFF_FFFF) as usize, comms.len());
+
+        // Community filter
+        assert_eq!(graph_set_community_filter(1), 0);
+        let active_len = with_state(|s| s.active.nodes().len());
+        assert_eq!(active_len, 1);
+        assert_eq!(graph_set_community_filter(-1), 0);
+        let active_len_all = with_state(|s| s.active.nodes().len());
+        assert_eq!(active_len_all, 3);
+
+        // Path JSON + highlight + clear
+        let res = query::path(&g, NodeId(0), NodeId(2)).unwrap();
+        let expected_path = path_json_string(&g, 0, 2, Some(&res));
+        assert!(expected_path.contains("\"found\":true"));
+        assert!(expected_path.contains("\"hops\":2"));
+        assert!(expected_path.contains("\"from_label\":\"alpha\""));
+        assert!(expected_path.contains("\"to_label\":\"gamma\""));
+
+        let packed_path = graph_path_json(0, 2);
+        assert_ne!(packed_path, 0);
+        assert_eq!((packed_path & 0xFFFF_FFFF) as usize, expected_path.len());
+        assert_eq!(with_state(|s| s.path_nodes.len()), 3);
+        assert_eq!(with_state(|s| s.path_edges.len()), 2);
+
+        assert_eq!(graph_clear_path(), 0);
+        assert!(with_state(|s| s.path_nodes.is_empty() && s.path_edges.is_empty()));
+        assert_eq!(graph_path_json(0, 99), 0);
+
+        // Hover node JSON and non-mutating selection behavior
+        let hover_expected = hover_node_json_string(&g, NodeId(0)).unwrap();
+        assert!(hover_expected.contains("\"label\":\"alpha\""));
+        assert!(hover_expected.contains("\"file_path\":\"src/a.rs\""));
+        assert!(hover_expected.contains("\"degree\":1"));
+        assert!(hover_expected.contains("\"community\":0"));
+
+        assert_eq!(graph_select_node(0), 0);
+        let mut hover_packed = 0u64;
+        'scan: for y in 0..48 {
+            for x in 0..64 {
+                let packed = graph_hover_node(x as f32, y as f32, 64, 48, 1.0, 0.0, 0.0);
+                if packed != 0 {
+                    hover_packed = packed;
+                    break 'scan;
+                }
+            }
+        }
+        assert_ne!(hover_packed, 0, "expected a hover hit");
+        assert_eq!(with_state(|s| s.selected), Some(NodeId(0)));
+        assert_eq!(graph_hover_node(-100.0, -100.0, 64, 48, 1.0, 0.0, 0.0), 0);
+    }
+
+    #[test]
+    fn graph_ingest_bundle_populates_wasm_state_and_returns_graph_bin() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let files = vec![
+            (
+                "src/lib.rs".to_string(),
+                "use crate::util;\npub fn run() { helper(); }\n".to_string(),
+            ),
+            (
+                "src/util.rs".to_string(),
+                "pub fn helper() -> i32 { 42 }\n".to_string(),
+            ),
+        ];
+        let bundle = ingest::encode_file_bundle(&files);
+        let expected_bin = ingest::ingest_file_bundle(&bundle).unwrap();
+
+        let packed = graph_ingest_bundle(bundle.as_ptr(), bundle.len());
+        assert_ne!(packed, 0);
+        assert_eq!((packed & 0xFFFF_FFFF) as usize, expected_bin.len());
+        assert!(graph_node_count() >= 4);
+        assert!(graph_edge_count() >= 2);
+        assert!(graph_community_count() >= 1);
+        assert_ne!(graph_communities_json(10), 0);
+        assert_ne!(graph_god_nodes_json(10), 0);
+
+        // Corrupt bundle returns 0
+        let bad = b"not a bundle";
+        assert_eq!(graph_ingest_bundle(bad.as_ptr(), bad.len()), 0);
+        assert_eq!(graph_ingest_bundle(ptr::null(), 8), 0);
     }
 }

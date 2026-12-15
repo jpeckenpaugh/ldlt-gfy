@@ -5,7 +5,9 @@
 //! `ImageData`/WebGL2 as raw bytes. All coordinates are in device pixels and
 //! the layout uses world-space coordinates centered near the origin.
 
-use graphify_core::arena::{EdgeRecord, GraphArena, NodeId, Provenance};
+use std::collections::BTreeSet;
+
+use graphify_core::arena::{CommunityId, EdgeId, EdgeRecord, GraphArena, NodeId, Provenance};
 
 /// Maximum number of nodes kept in the active layout/render working set.
 pub const MAX_RENDER_NODES: usize = 400;
@@ -29,21 +31,43 @@ pub struct ActiveSubset {
 impl ActiveSubset {
     /// Compute the bounded active subset for `graph` and `selected`.
     pub fn compute(graph: &GraphArena, selected: Option<NodeId>) -> Self {
+        Self::compute_filtered(graph, selected, None, &[], &[])
+    }
+
+    /// Compute the bounded active subset for `graph`, `selected`, an optional
+    /// community filter, and an optional active shortest path.
+    pub fn compute_filtered(
+        graph: &GraphArena,
+        selected: Option<NodeId>,
+        community_filter: Option<CommunityId>,
+        path_nodes: &[NodeId],
+        path_edges: &[EdgeId],
+    ) -> Self {
         let node_count = graph.nodes.len();
         if node_count == 0 {
             return Self::default();
         }
 
+        let allowed: Vec<bool> = match community_filter {
+            Some(cid) => graph
+                .nodes
+                .as_slice()
+                .iter()
+                .map(|node| node.community == cid)
+                .collect(),
+            None => vec![true; node_count],
+        };
+
         let mut degrees = vec![0u32; node_count];
         let mut selected_neighbors = Vec::new();
         let selected_idx = selected
             .map(|id| id.index())
-            .filter(|&idx| idx < node_count);
+            .filter(|&idx| idx < node_count && allowed[idx]);
 
         for edge in graph.edges.as_slice() {
             let u = edge.src.index();
             let v = edge.dst.index();
-            if u >= node_count || v >= node_count {
+            if u >= node_count || v >= node_count || !allowed[u] || !allowed[v] {
                 continue;
             }
             if u == v {
@@ -64,11 +88,26 @@ impl ActiveSubset {
         let mut chosen = vec![false; node_count];
         let mut nodes = Vec::with_capacity(MAX_RENDER_NODES.min(node_count));
 
+        // Active path nodes have top priority when allowed so the highlighted
+        // path remains visible even in huge graphs.
+        for &node_id in path_nodes {
+            if nodes.len() >= MAX_RENDER_NODES {
+                break;
+            }
+            let idx = node_id.index();
+            if idx < node_count && allowed[idx] && !chosen[idx] {
+                chosen[idx] = true;
+                nodes.push(idx);
+            }
+        }
+
         // Selection has priority so the highlighted node and its neighborhood
         // remain visible even when the graph is huge.
         if let Some(sel) = selected_idx {
-            chosen[sel] = true;
-            nodes.push(sel);
+            if !chosen[sel] && nodes.len() < MAX_RENDER_NODES {
+                chosen[sel] = true;
+                nodes.push(sel);
+            }
             selected_neighbors.sort_unstable();
             selected_neighbors.dedup();
             selected_neighbors.sort_unstable_by(|&a, &b| {
@@ -85,9 +124,11 @@ impl ActiveSubset {
             }
         }
 
-        // Fill the remaining budget with the highest-degree nodes globally.
+        // Fill the remaining budget with the highest-degree allowed nodes.
         if nodes.len() < MAX_RENDER_NODES {
-            let mut rest: Vec<usize> = (0..node_count).filter(|&idx| !chosen[idx]).collect();
+            let mut rest: Vec<usize> = (0..node_count)
+                .filter(|&idx| allowed[idx] && !chosen[idx])
+                .collect();
             rest.sort_unstable_by(|&a, &b| {
                 degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
             });
@@ -102,14 +143,14 @@ impl ActiveSubset {
 
         nodes.sort_unstable();
 
-        // Prefer edges touching the selection, then fill with other active
-        // edges up to the edge budget.
+        // Prefer active path edges, then edges touching the selection, then
+        // remaining active edges up to the edge budget.
+        let path_edge_set: BTreeSet<u32> = path_edges.iter().map(|id| id.0).collect();
         let mut edges = Vec::with_capacity(MAX_RENDER_EDGES);
-        for pass in 0..2 {
+        for pass in 0..3 {
             if edges.len() >= MAX_RENDER_EDGES {
                 break;
             }
-            let want_selected = pass == 0;
             for edge in graph.edges.as_slice() {
                 if edges.len() >= MAX_RENDER_EDGES {
                     break;
@@ -122,9 +163,17 @@ impl ActiveSubset {
                 if !chosen[u] || !chosen[v] {
                     continue;
                 }
+                let is_path = path_edge_set.contains(&edge.id.0);
                 let touches_selected =
                     selected_idx.map_or(false, |sel| u == sel || v == sel);
-                if touches_selected != want_selected {
+                let bucket = if is_path {
+                    0
+                } else if touches_selected {
+                    1
+                } else {
+                    2
+                };
+                if bucket != pass {
                     continue;
                 }
                 edges.push(*edge);
@@ -388,6 +437,12 @@ pub fn community_color(community: u32) -> [u8; 3] {
     COMMUNITY_PALETTE[(community as usize) % COMMUNITY_PALETTE.len()]
 }
 
+/// Hex color string (`#rrggbb`) matching [`community_color`].
+pub fn community_color_hex(community: u32) -> String {
+    let [r, g, b] = community_color(community);
+    format!("#{:02x}{:02x}{:02x}", r, g, b)
+}
+
 /// Software rgba8888 framebuffer renderer.
 #[derive(Debug, Default)]
 pub struct Renderer {
@@ -482,6 +537,28 @@ impl Renderer {
         pan_y: f32,
         selected: Option<NodeId>,
     ) -> &[u8] {
+        self.render_active_with_path(
+            graph, layout, active, width, height, zoom, pan_x, pan_y, selected, &[], &[],
+        )
+    }
+
+    /// Render a precomputed bounded active subset with optional shortest-path
+    /// edge and node highlighting.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_active_with_path(
+        &mut self,
+        graph: &GraphArena,
+        layout: &Layout,
+        active: &ActiveSubset,
+        width: u32,
+        height: u32,
+        zoom: f32,
+        pan_x: f32,
+        pan_y: f32,
+        selected: Option<NodeId>,
+        path_nodes: &[NodeId],
+        path_edges: &[EdgeId],
+    ) -> &[u8] {
         if width == 0 || height == 0 || !self.prepare(width, height) {
             self.pixels.clear();
             return &self.pixels;
@@ -495,8 +572,15 @@ impl Renderer {
             return &self.pixels;
         }
 
+        let path_node_set: BTreeSet<u32> = path_nodes.iter().map(|id| id.0).collect();
+        let path_edge_set: BTreeSet<u32> = path_edges.iter().map(|id| id.0).collect();
+        let path_start = path_nodes.first().copied();
+        let path_end = path_nodes.last().copied();
+
         let pixels = &mut self.pixels;
-        // Edges first so nodes sit on top.
+        // Normal and selection edges first, then path edges on top so the
+        // highlighted path stays crisp even in dense regions.
+        let mut deferred_path_edges: Vec<([f32; 2], [f32; 2])> = Vec::new();
         for edge in &active.edges {
             let Ok(u) = nodes.binary_search(&edge.src.index()) else {
                 continue;
@@ -505,6 +589,12 @@ impl Renderer {
                 continue;
             };
             if u == v {
+                continue;
+            }
+            let a = projected[u];
+            let b = projected[v];
+            if path_edge_set.contains(&edge.id.0) {
+                deferred_path_edges.push((a, b));
                 continue;
             }
             let touches_selected = selected == Some(edge.src) || selected == Some(edge.dst);
@@ -518,10 +608,22 @@ impl Renderer {
                 };
                 (color, 1)
             };
-            let a = projected[u];
-            let b = projected[v];
             draw_line(
                 pixels, width, height, a[0], a[1], b[0], b[1], color, thickness,
+            );
+        }
+
+        for (a, b) in deferred_path_edges {
+            draw_line(
+                pixels,
+                width,
+                height,
+                a[0],
+                a[1],
+                b[0],
+                b[1],
+                [56, 232, 255, 255],
+                4,
             );
         }
 
@@ -553,6 +655,19 @@ impl Renderer {
                 1.0,
                 [10, 12, 18, 180],
             );
+            if path_node_set.contains(&node.id.0) {
+                let is_endpoint = path_start == Some(node.id) || path_end == Some(node.id);
+                draw_ring(
+                    pixels,
+                    width,
+                    height,
+                    p[0],
+                    p[1],
+                    radius + 2.8,
+                    if is_endpoint { 2.0 } else { 1.5 },
+                    [56, 232, 255, 255],
+                );
+            }
             if selected == Some(node.id) {
                 draw_ring(
                     pixels,
@@ -560,7 +675,7 @@ impl Renderer {
                     height,
                     p[0],
                     p[1],
-                    radius + 3.5,
+                    radius + 3.8,
                     1.8,
                     [255, 245, 190, 255],
                 );
@@ -1036,5 +1151,41 @@ mod tests {
         assert!(renderer
             .render(&g, &layout, 10, 0, 1.0, 0.0, 0.0, None)
             .is_empty());
+    }
+
+    #[test]
+    fn community_filter_and_path_highlight_work() {
+        let g = sample_graph();
+        let mut layout = Layout::new(g.nodes.len());
+        layout.step(g.edges.as_slice(), 10);
+
+        assert_eq!(community_color_hex(0), "#4c9aff");
+        assert_eq!(community_color_hex(1), "#ff6b6b");
+
+        let filtered = ActiveSubset::compute_filtered(&g, None, Some(CommunityId(1)), &[], &[]);
+        assert_eq!(filtered.nodes(), &[1, 2]);
+        assert_eq!(filtered.edges().len(), 1);
+
+        let full = ActiveSubset::compute(&g, None);
+        let mut renderer = Renderer::new();
+        let plain = renderer
+            .render_active(&g, &layout, &full, 96, 72, 1.0, 0.0, 0.0, None)
+            .to_vec();
+        let with_path = renderer
+            .render_active_with_path(
+                &g,
+                &layout,
+                &full,
+                96,
+                72,
+                1.0,
+                0.0,
+                0.0,
+                None,
+                &[NodeId(0), NodeId(1), NodeId(2)],
+                &[EdgeId(0), EdgeId(1)],
+            )
+            .to_vec();
+        assert_ne!(plain, with_path, "path highlight must change rendered pixels");
     }
 }

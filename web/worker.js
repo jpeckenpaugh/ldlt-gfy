@@ -98,6 +98,24 @@ function handle(message) {
       return { stepped: message.steps == null ? 1 : message.steps };
     case "select":
       return { status: instance.selectNode(message.nodeId) };
+    case "hover":
+      return instance.hoverNode(
+        message.px,
+        message.py,
+        message.width,
+        message.height,
+        message.zoom,
+        message.panX,
+        message.panY
+      );
+    case "path":
+      return instance.pathJson(message.srcId, message.dstId);
+    case "clearPath":
+      return { status: instance.clearPath() };
+    case "communities":
+      return instance.communitiesJson(message.limit);
+    case "setCommunityFilter":
+      return { status: instance.setCommunityFilter(message.communityId) };
     case "query":
       return instance.queryJson(message.term, message.depth, message.budget);
     case "render": {

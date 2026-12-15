@@ -5,17 +5,21 @@
 //! [`languages`] and all produce a `graphify_core::ir::ExtractionBatch`.
 
 pub mod languages;
+pub mod wasm_alloc;
 
 use graphify_core::ir::ExtractionBatch;
 use languages::{
     ApexExtractor, BashExtractor, CCppExtractor, CSharpExtractor, CobolExtractor,
-    CommonLispExtractor, CssExtractor, DartExtractor, DmExtractor, ElixirExtractor,
-    ErlangExtractor, FortranExtractor, GoExtractor, HaskellExtractor, HclExtractor, HtmlExtractor,
-    JavaExtractor, JsonExtractor, JuliaExtractor, KotlinExtractor, LuaExtractor, MarkdownExtractor,
-    ObjCExtractor, OcamlExtractor, PascalExtractor, PhpExtractor, PowerShellExtractor,
-    PythonExtractor, RExtractor, RobotExtractor, RubyExtractor, RustExtractor, ScalaExtractor,
-    SlnExtractor, SolidityExtractor, SqlExtractor, SwiftExtractor, TemplatesExtractor,
-    TsJsExtractor, VbNetExtractor, VerilogExtractor, YamlExtractor, ZigExtractor,
+    CommonLispExtractor, CssExtractor, DartExtractor, DmExtractor, GoExtractor, HtmlExtractor,
+    JavaExtractor, JsonExtractor, KotlinExtractor, MarkdownExtractor, PascalExtractor,
+    PhpExtractor, PowerShellExtractor, PythonExtractor, RobotExtractor, RubyExtractor,
+    RustExtractor, SlnExtractor, TemplatesExtractor, TsJsExtractor, VbNetExtractor, YamlExtractor,
+};
+#[cfg(feature = "tree-sitter-grammars")]
+use languages::{
+    ElixirExtractor, ErlangExtractor, FortranExtractor, HaskellExtractor, HclExtractor,
+    JuliaExtractor, LuaExtractor, ObjCExtractor, OcamlExtractor, RExtractor, ScalaExtractor,
+    SolidityExtractor, SqlExtractor, SwiftExtractor, VerilogExtractor, ZigExtractor,
 };
 
 pub use languages::Extractor;
@@ -31,25 +35,41 @@ static RUBY_EXTRACTOR: RubyExtractor = RubyExtractor;
 static PHP_EXTRACTOR: PhpExtractor = PhpExtractor;
 static BASH_EXTRACTOR: BashExtractor = BashExtractor;
 static MARKDOWN_EXTRACTOR: MarkdownExtractor = MarkdownExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static SWIFT_EXTRACTOR: SwiftExtractor = SwiftExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static SCALA_EXTRACTOR: ScalaExtractor = ScalaExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static LUA_EXTRACTOR: LuaExtractor = LuaExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static ELIXIR_EXTRACTOR: ElixirExtractor = ElixirExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static HASKELL_EXTRACTOR: HaskellExtractor = HaskellExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static OCAML_EXTRACTOR: OcamlExtractor = OcamlExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static ZIG_EXTRACTOR: ZigExtractor = ZigExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static SQL_EXTRACTOR: SqlExtractor = SqlExtractor;
 static JSON_EXTRACTOR: JsonExtractor = JsonExtractor;
 static HTML_EXTRACTOR: HtmlExtractor = HtmlExtractor;
 static CSS_EXTRACTOR: CssExtractor = CssExtractor;
 static YAML_EXTRACTOR: YamlExtractor = YamlExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static HCL_EXTRACTOR: HclExtractor = HclExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static R_EXTRACTOR: RExtractor = RExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static JULIA_EXTRACTOR: JuliaExtractor = JuliaExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static ERLANG_EXTRACTOR: ErlangExtractor = ErlangExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static VERILOG_EXTRACTOR: VerilogExtractor = VerilogExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static SOLIDITY_EXTRACTOR: SolidityExtractor = SolidityExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static OBJC_EXTRACTOR: ObjCExtractor = ObjCExtractor;
+#[cfg(feature = "tree-sitter-grammars")]
 static FORTRAN_EXTRACTOR: FortranExtractor = FortranExtractor;
 static KOTLIN_EXTRACTOR: KotlinExtractor = KotlinExtractor;
 static DART_EXTRACTOR: DartExtractor = DartExtractor;
@@ -77,25 +97,41 @@ pub static EXTRACTORS: &[&dyn Extractor] = &[
     &PHP_EXTRACTOR,
     &BASH_EXTRACTOR,
     &MARKDOWN_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &SWIFT_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &SCALA_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &LUA_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &ELIXIR_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &HASKELL_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &OCAML_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &ZIG_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &SQL_EXTRACTOR,
     &JSON_EXTRACTOR,
     &HTML_EXTRACTOR,
     &CSS_EXTRACTOR,
     &YAML_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &HCL_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &R_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &JULIA_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &ERLANG_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &VERILOG_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &SOLIDITY_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &OBJC_EXTRACTOR,
+    #[cfg(feature = "tree-sitter-grammars")]
     &FORTRAN_EXTRACTOR,
     &KOTLIN_EXTRACTOR,
     &DART_EXTRACTOR,
@@ -182,29 +218,32 @@ mod tests {
         assert_eq!(language_for_path("src/main.cpp"), Some("c_cpp"));
         assert_eq!(language_for_path("src/App.java"), Some("java"));
         assert_eq!(language_for_path("docs/README.md"), Some("markdown"));
-        assert_eq!(language_for_path("Sources/App.swift"), Some("swift"));
-        assert_eq!(language_for_path("src/Main.scala"), Some("scala"));
-        assert_eq!(language_for_path("scripts/app.lua"), Some("lua"));
-        assert_eq!(language_for_path("lib/app.ex"), Some("elixir"));
-        assert_eq!(language_for_path("test/app_test.exs"), Some("elixir"));
-        assert_eq!(language_for_path("src/Main.hs"), Some("haskell"));
-        assert_eq!(language_for_path("lib/main.ml"), Some("ocaml"));
-        assert_eq!(language_for_path("lib/main.mli"), Some("ocaml"));
-        assert_eq!(language_for_path("src/main.zig"), Some("zig"));
-        assert_eq!(language_for_path("db/schema.sql"), Some("sql"));
+        #[cfg(feature = "tree-sitter-grammars")]
+        {
+            assert_eq!(language_for_path("Sources/App.swift"), Some("swift"));
+            assert_eq!(language_for_path("src/Main.scala"), Some("scala"));
+            assert_eq!(language_for_path("scripts/app.lua"), Some("lua"));
+            assert_eq!(language_for_path("lib/app.ex"), Some("elixir"));
+            assert_eq!(language_for_path("test/app_test.exs"), Some("elixir"));
+            assert_eq!(language_for_path("src/Main.hs"), Some("haskell"));
+            assert_eq!(language_for_path("lib/main.ml"), Some("ocaml"));
+            assert_eq!(language_for_path("lib/main.mli"), Some("ocaml"));
+            assert_eq!(language_for_path("src/main.zig"), Some("zig"));
+            assert_eq!(language_for_path("db/schema.sql"), Some("sql"));
+            assert_eq!(language_for_path("infra/main.tf"), Some("hcl"));
+            assert_eq!(language_for_path("analysis/plot.R"), Some("r"));
+            assert_eq!(language_for_path("src/geom.jl"), Some("julia"));
+            assert_eq!(language_for_path("src/math.erl"), Some("erlang"));
+            assert_eq!(language_for_path("rtl/counter.sv"), Some("verilog"));
+            assert_eq!(language_for_path("contracts/Vault.sol"), Some("solidity"));
+            assert_eq!(language_for_path("ios/AppDelegate.m"), Some("objc"));
+            assert_eq!(language_for_path("src/solver.F90"), Some("fortran"));
+        }
         assert_eq!(language_for_path("data.json"), Some("json"));
         assert_eq!(language_for_path("web/index.html"), Some("html"));
         assert_eq!(language_for_path("web/index.htm"), Some("html"));
         assert_eq!(language_for_path("web/app.css"), Some("css"));
         assert_eq!(language_for_path(".github/ci.yml"), Some("yaml"));
-        assert_eq!(language_for_path("infra/main.tf"), Some("hcl"));
-        assert_eq!(language_for_path("analysis/plot.R"), Some("r"));
-        assert_eq!(language_for_path("src/geom.jl"), Some("julia"));
-        assert_eq!(language_for_path("src/math.erl"), Some("erlang"));
-        assert_eq!(language_for_path("rtl/counter.sv"), Some("verilog"));
-        assert_eq!(language_for_path("contracts/Vault.sol"), Some("solidity"));
-        assert_eq!(language_for_path("ios/AppDelegate.m"), Some("objc"));
-        assert_eq!(language_for_path("src/solver.F90"), Some("fortran"));
         assert_eq!(language_for_path("src/App.kt"), Some("kotlin"));
         assert_eq!(language_for_path("lib/main.dart"), Some("dart"));
         assert_eq!(language_for_path("scripts/deploy.ps1"), Some("powershell"));

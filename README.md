@@ -1,0 +1,91 @@
+# `graphify-rs`
+
+Deterministic Rust & WebAssembly knowledge-graph engine and zero-CDN browser explorer — a clean-room Rust port and architectural inversion of [`Graphify-Labs/graphify`](https://github.com/Graphify-Labs/graphify).
+
+## Overview
+
+`graphify-rs` extracts symbols, imports, calls, and cross-file references from source repositories, resolves them into a compact integer-indexed graph arena, partitions subsystems via deterministic seeded modularity clustering, and exports both zero-copy binary snapshots (`graph.bin`) and Python-oracle-compatible `graph.json` + `GRAPH_REPORT.md`.
+
+### Workspace Architecture
+
+| Crate / Dir | Description |
+| --- | --- |
+| `crates/graphify-core` | `#![no_std]` + `alloc` core engine with **zero external dependencies** (arena, IR, cross-file resolution, deterministic Louvain/Leiden clustering, god-node/bridge analysis, query/path/explain, binary & JSON codec, `HostAbi`). |
+| `crates/graphify-parse` | `tree-sitter` C grammar bindings and table-driven AST extractors across 40+ languages. |
+| `crates/graphify-cli` | Native CLI host (`std`) with parallel file extraction (`std::thread::scope`), incremental hash caching, `GRAPH_REPORT.md` generation, and oracle verification. |
+| `crates/graphify-wasm` | `wasm32-unknown-unknown` guest binary and interactive software/canvas renderer. |
+| `web/` | Zero-CDN single-origin SPA (`index.html`, `hypervisor.js`, `worker.js`) with File System Access API ingestion and OPFS snapshot caching. |
+
+## CLI Quickstart
+
+Build the release binary:
+
+```bash
+cargo build --release -p graphify-cli
+```
+
+### Build a knowledge graph
+
+Walks a repository, extracts files in parallel, resolves symbols, clusters communities, and writes `graph.bin`, `graph.json`, `manifest.json`, `extractions-cache.json`, and `GRAPH_REPORT.md`:
+
+```bash
+cargo run --release -p graphify-cli -- build <repo_dir> --out graphify-out
+```
+
+### Incremental update
+
+Reuses unchanged files from `manifest.json` + `extractions-cache.json` and only re-parses modified or newly added files:
+
+```bash
+cargo run --release -p graphify-cli -- update <repo_dir> --out graphify-out
+```
+
+### Query, Path, Explain, and Export
+
+```bash
+# Token-budgeted neighborhood search around a symbol or term
+cargo run --release -p graphify-cli -- query graphify-out/graph.bin extract --depth 2 --budget 2000
+
+# Weighted shortest path with edge provenance between two nodes
+cargo run --release -p graphify-cli -- path graphify-out/graph.bin <src_node> <dst_node>
+
+# Inspect a node's neighborhood, community, and architectural role
+cargo run --release -p graphify-cli -- explain graphify-out/graph.bin <node>
+
+# Export a binary snapshot back to oracle-compatible graph.json
+cargo run --release -p graphify-cli -- export graphify-out/graph.bin out.json
+```
+
+### Verify Oracle Parity
+
+Compare `graphify-core` resolution and analysis against frozen Python oracle fixtures:
+
+```bash
+cargo run --release -p graphify-cli -- verify-oracle \
+  tests/oracle/fixtures/graphify/extractions.json \
+  tests/oracle/fixtures/graphify/graph.json
+```
+
+## Browser Explorer (`web/`)
+
+The browser explorer runs `graphify-wasm` directly in a Web Worker with zero external CDN dependencies.
+
+1. Serve the `web/` directory over HTTP (required for WebAssembly and Web Workers):
+
+   ```bash
+   python3 -m http.server -d web 8080
+   ```
+
+2. Open `http://localhost:8080` in a modern browser (Chromium-based browsers support local directory picking via the File System Access API).
+3. Load a local `graph.bin` snapshot or pick a repository directory to inspect communities, god nodes, search neighborhoods, and shortest paths interactively, with automatic OPFS caching.
+
+## Verification & Testing
+
+```bash
+cargo check --workspace
+cargo test --workspace
+```
+
+## License & Attribution
+
+Licensed under the **Apache License, Version 2.0**. See [`NOTICE`](NOTICE) for clean-room attribution to Safi Shamsi and the Graphify contributors.

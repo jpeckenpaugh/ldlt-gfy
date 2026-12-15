@@ -161,6 +161,37 @@
     });
   };
 
+  /**
+   * Ingest a length-prefixed binary file bundle into the WASM guest, loading
+   * the resulting graph into active state and returning a fresh Uint8Array
+   * copy of the encoded graph.bin bytes (e.g. for caching in OPFS).
+   */
+  GraphifyHypervisor.prototype.ingestBundle = function (bundleBytes) {
+    var input = toUint8Array(bundleBytes);
+    var ex = this._requireReady();
+    if (typeof ex.graph_ingest_bundle !== "function") {
+      throw new Error("graphify_wasm.wasm does not export graph_ingest_bundle");
+    }
+    var self = this;
+    return this._withBytes(input, function (ptr, len) {
+      var packed = ex.graph_ingest_bundle(ptr, len);
+      if (packed === 0 || packed === 0n) {
+        throw new Error("graph_ingest_bundle failed");
+      }
+      var value = typeof packed === "bigint" ? packed : BigInt(packed);
+      var low = Number(value & 0xffffffffn);
+      var high = Number((value >> 32n) & 0xffffffffn);
+      if (!low || !high) {
+        throw new Error("graph_ingest_bundle returned empty result");
+      }
+      try {
+        return new Uint8Array(self.exports.memory.buffer, high, low).slice();
+      } finally {
+        ex.wasm_free(high, low);
+      }
+    });
+  };
+
   GraphifyHypervisor.prototype.nodeCount = function () {
     if (!this._ready) return 0;
     return this.exports.graph_node_count() >>> 0;
@@ -302,6 +333,57 @@
     if (!this._ready || typeof this.exports.graph_node_json !== "function") return null;
     var packed = this.exports.graph_node_json(nodeId | 0);
     return this._decodePackedJson(packed);
+  };
+
+  /**
+   * Hit-test a canvas position without changing selection and return
+   * lightweight node metadata `{id, label, file_path, degree, community}`
+   * or null when nothing is under the cursor.
+   */
+  GraphifyHypervisor.prototype.hoverNode = function (px, py, width, height, zoom, panX, panY) {
+    if (!this._ready || typeof this.exports.graph_hover_node !== "function") return null;
+    var packed = this.exports.graph_hover_node(
+      Math.fround(px == null ? 0.0 : px),
+      Math.fround(py == null ? 0.0 : py),
+      width >>> 0,
+      height >>> 0,
+      Math.fround(zoom == null ? 1.0 : zoom),
+      Math.fround(panX == null ? 0.0 : panX),
+      Math.fround(panY == null ? 0.0 : panY)
+    );
+    return this._decodePackedJson(packed);
+  };
+
+  /**
+   * Find the shortest path between `srcId` and `dstId`, highlight it in the
+   * renderer when found, and return the parsed JSON result.
+   */
+  GraphifyHypervisor.prototype.pathJson = function (srcId, dstId) {
+    if (!this._ready || typeof this.exports.graph_path_json !== "function") return null;
+    var packed = this.exports.graph_path_json(srcId >>> 0, dstId >>> 0);
+    return this._decodePackedJson(packed);
+  };
+
+  /** Clear any active shortest-path highlight. Returns 0 on success. */
+  GraphifyHypervisor.prototype.clearPath = function () {
+    if (!this._ready || typeof this.exports.graph_clear_path !== "function") return -1;
+    return this.exports.graph_clear_path() | 0;
+  };
+
+  /** Return the top communities by node count with palette hex colors. */
+  GraphifyHypervisor.prototype.communitiesJson = function (limit) {
+    if (!this._ready || typeof this.exports.graph_communities_json !== "function") return null;
+    var packed = this.exports.graph_communities_json((limit == null ? 20 : limit) >>> 0);
+    return this._decodePackedJson(packed);
+  };
+
+  /**
+   * Filter the rendered subset to `communityId`, or pass -1 to show all
+   * communities. Returns 0 on success.
+   */
+  GraphifyHypervisor.prototype.setCommunityFilter = function (communityId) {
+    if (!this._ready || typeof this.exports.graph_set_community_filter !== "function") return -1;
+    return this.exports.graph_set_community_filter(communityId | 0) | 0;
   };
 
   function getStorageManager() {

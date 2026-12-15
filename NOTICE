@@ -1,0 +1,21 @@
+graphify-rs
+Copyright 2026 graphify-rs contributors.
+
+This product is licensed under the Apache License, Version 2.0.
+
+Clean-Room Attribution
+----------------------
+graphify-rs is a clean-room Rust and WebAssembly implementation inspired by
+Graphify (https://github.com/Graphify-Labs/graphify).
+
+Upstream Graphify Notice:
+  Graphify
+  Copyright 2026 Safi Shamsi and the Graphify contributors.
+  Licensed under the Apache License, Version 2.0.
+  Portions of upstream Graphify were originally contributed under the MIT
+  License (Copyright (c) 2026 Safi Shamsi) prior to relicensing and remain
+  available under those terms.
+
+Oracle test fixtures, graph schemas, and reference parity benchmarks derived
+from upstream Graphify retain their upstream copyright notices and attribution
+to Safi Shamsi and the Graphify contributors.

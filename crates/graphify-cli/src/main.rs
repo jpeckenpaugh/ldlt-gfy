@@ -1,11 +1,13 @@
 //! `graphify-cli`: native host wrapper around `graphify-core` and `graphify-parse`.
 
 mod host_std;
+mod report;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -510,13 +512,147 @@ struct OutputPaths {
     json_path: PathBuf,
     manifest_path: PathBuf,
     cache_path: PathBuf,
+    report_path: PathBuf,
+}
+
+fn repo_display_name(repo_dir: &str) -> String {
+    let path = Path::new(repo_dir);
+    if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+        if !name.is_empty() && name != "." && name != ".." {
+            return name.to_string();
+        }
+    }
+    if let Ok(canon) = fs::canonicalize(path) {
+        if let Some(name) = canon.file_name().and_then(|s| s.to_str()) {
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    repo_dir.to_string()
+}
+
+fn default_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
+fn extract_files_parallel(
+    files: &[(String, PathBuf)],
+) -> Result<Vec<(String, String, ExtractionBatch)>, String> {
+    extract_files_parallel_with_threads(files, default_worker_threads())
+}
+
+fn extract_files_parallel_with_threads(
+    files: &[(String, PathBuf)],
+    threads: usize,
+) -> Result<Vec<(String, String, ExtractionBatch)>, String> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let worker_count = threads.max(1).min(files.len());
+    if worker_count == 1 {
+        let mut results = Vec::with_capacity(files.len());
+        for (rel_path, path) in files {
+            let source = fs::read_to_string(path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let hash = hash_content(source.as_bytes());
+            let extracted = graphify_parse::extract_file(rel_path, &source);
+            results.push((rel_path.clone(), hash, extracted));
+        }
+        results.sort_by(|a, b| a.0.cmp(&b.0));
+        return Ok(results);
+    }
+
+    let chunk_size = files.len().div_ceil(worker_count);
+    let mut results = Vec::with_capacity(files.len());
+
+    thread::scope(|scope| -> Result<(), String> {
+        let mut handles = Vec::with_capacity(worker_count);
+        for chunk in files.chunks(chunk_size) {
+            handles.push(scope.spawn(move || -> Result<Vec<(String, String, ExtractionBatch)>, String> {
+                let mut local = Vec::with_capacity(chunk.len());
+                for (rel_path, path) in chunk {
+                    let source = fs::read_to_string(path)
+                        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+                    let hash = hash_content(source.as_bytes());
+                    let extracted = graphify_parse::extract_file(rel_path, &source);
+                    local.push((rel_path.clone(), hash, extracted));
+                }
+                Ok(local)
+            }));
+        }
+
+        for handle in handles {
+            let chunk_res = handle
+                .join()
+                .map_err(|_| "extraction worker thread panicked".to_string())??;
+            results.extend(chunk_res);
+        }
+        Ok(())
+    })?;
+
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(results)
+}
+
+fn extract_sources_parallel(
+    items: &[(String, String, String)],
+    threads: usize,
+) -> Result<Vec<(String, String, ExtractionBatch)>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let worker_count = threads.max(1).min(items.len());
+    if worker_count == 1 {
+        let mut results = Vec::with_capacity(items.len());
+        for (rel_path, hash, source) in items {
+            let extracted = graphify_parse::extract_file(rel_path, source);
+            results.push((rel_path.clone(), hash.clone(), extracted));
+        }
+        results.sort_by(|a, b| a.0.cmp(&b.0));
+        return Ok(results);
+    }
+
+    let chunk_size = items.len().div_ceil(worker_count);
+    let mut results = Vec::with_capacity(items.len());
+
+    thread::scope(|scope| -> Result<(), String> {
+        let mut handles = Vec::with_capacity(worker_count);
+        for chunk in items.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                let mut local = Vec::with_capacity(chunk.len());
+                for (rel_path, hash, source) in chunk {
+                    let extracted = graphify_parse::extract_file(rel_path, source);
+                    local.push((rel_path.clone(), hash.clone(), extracted));
+                }
+                local
+            }));
+        }
+
+        for handle in handles {
+            let chunk_res = handle
+                .join()
+                .map_err(|_| "extraction worker thread panicked".to_string())?;
+            results.extend(chunk_res);
+        }
+        Ok(())
+    })?;
+
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(results)
 }
 
 fn write_outputs(
     out_dir: &str,
+    repo_name: &str,
     arena: &GraphArena,
     manifest: &BTreeMap<String, String>,
     cache: &BTreeMap<String, ExtractionBatch>,
+    elapsed_ms: u64,
 ) -> Result<OutputPaths, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("failed to create {out_dir}: {e}"))?;
     let out_path = Path::new(out_dir);
@@ -524,6 +660,7 @@ fn write_outputs(
     let json_path = out_path.join("graph.json");
     let manifest_path = out_path.join("manifest.json");
     let cache_path = out_path.join("extractions-cache.json");
+    let report_path = out_path.join("GRAPH_REPORT.md");
 
     fs::write(&bin_path, codec::encode(arena))
         .map_err(|e| format!("failed to write {}: {e}", bin_path.display()))?;
@@ -544,11 +681,16 @@ fn write_outputs(
     fs::write(&cache_path, cache_json)
         .map_err(|e| format!("failed to write {}: {e}", cache_path.display()))?;
 
+    let report_md = report::generate_report(repo_name, arena, elapsed_ms);
+    fs::write(&report_path, report_md)
+        .map_err(|e| format!("failed to write {}: {e}", report_path.display()))?;
+
     Ok(OutputPaths {
         bin_path,
         json_path,
         manifest_path,
         cache_path,
+        report_path,
     })
 }
 
@@ -574,15 +716,12 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     walk_dir(repo_path, repo_path, &mut files)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
+    let extracted_files = extract_files_parallel(&files)?;
     let mut manifest: BTreeMap<String, String> = BTreeMap::new();
     let mut cache: BTreeMap<String, ExtractionBatch> = BTreeMap::new();
-    for (rel_path, path) in &files {
-        let source = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        let hash = hash_content(source.as_bytes());
-        let extracted = graphify_parse::extract_file(rel_path, &source);
+    for (rel_path, hash, extracted) in extracted_files {
         manifest.insert(rel_path.clone(), hash);
-        cache.insert(rel_path.clone(), extracted);
+        cache.insert(rel_path, extracted);
     }
     let file_count = files.len();
     let batch = merge_batches(&cache);
@@ -593,7 +732,9 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     let god_nodes = analyze::god_nodes(&arena, 10);
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
-    let outputs = write_outputs(out_dir, &arena, &manifest, &cache)?;
+    let repo_name = repo_display_name(repo_dir);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let outputs = write_outputs(out_dir, &repo_name, &arena, &manifest, &cache, elapsed_ms)?;
 
     let elapsed = started.elapsed();
     println!("Graphify build complete");
@@ -625,11 +766,12 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
             .unwrap_or_else(|| "none".to_string())
     );
     println!(
-        "Output:     {}, {}, {}, {}",
+        "Output:     {}, {}, {}, {}, {}",
         outputs.bin_path.display(),
         outputs.json_path.display(),
         outputs.manifest_path.display(),
-        outputs.cache_path.display()
+        outputs.cache_path.display(),
+        outputs.report_path.display()
     );
     println!(
         "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
@@ -681,8 +823,8 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
 
     let mut new_manifest: BTreeMap<String, String> = BTreeMap::new();
     let mut new_cache: BTreeMap<String, ExtractionBatch> = BTreeMap::new();
+    let mut to_reparse: Vec<(String, String, String)> = Vec::new();
     let mut reused_files = 0usize;
-    let mut reparsed_files = 0usize;
 
     for (rel_path, path) in &files {
         let source = fs::read_to_string(path)
@@ -696,10 +838,14 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
                 continue;
             }
         }
-        let extracted = graphify_parse::extract_file(rel_path, &source);
+        to_reparse.push((rel_path.clone(), hash, source));
+    }
+
+    let reparsed_files = to_reparse.len();
+    let reparsed = extract_sources_parallel(&to_reparse, default_worker_threads())?;
+    for (rel_path, hash, extracted) in reparsed {
         new_manifest.insert(rel_path.clone(), hash);
-        new_cache.insert(rel_path.clone(), extracted);
-        reparsed_files += 1;
+        new_cache.insert(rel_path, extracted);
     }
 
     let removed_files = old_manifest
@@ -715,7 +861,16 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
     let god_nodes = analyze::god_nodes(&arena, 10);
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
-    let outputs = write_outputs(out_dir, &arena, &new_manifest, &new_cache)?;
+    let repo_name = repo_display_name(repo_dir);
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let outputs = write_outputs(
+        out_dir,
+        &repo_name,
+        &arena,
+        &new_manifest,
+        &new_cache,
+        elapsed_ms,
+    )?;
 
     let elapsed = started.elapsed();
     println!("Graphify update complete");
@@ -753,11 +908,12 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
             .unwrap_or_else(|| "none".to_string())
     );
     println!(
-        "Output:     {}, {}, {}, {}",
+        "Output:     {}, {}, {}, {}, {}",
         outputs.bin_path.display(),
         outputs.json_path.display(),
         outputs.manifest_path.display(),
-        outputs.cache_path.display()
+        outputs.cache_path.display(),
+        outputs.report_path.display()
     );
     println!(
         "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
@@ -1247,12 +1403,19 @@ mod tests {
         let repo_str = repo.to_str().unwrap();
         let out_str = out.to_str().unwrap();
 
-        // 1. Initial full build writes graph.bin, graph.json, manifest.json, extractions-cache.json.
+        // 1. Initial full build writes graph.bin, graph.json, manifest.json, extractions-cache.json, GRAPH_REPORT.md.
         build(repo_str, out_str).expect("initial build");
         assert!(out.join("graph.bin").exists());
         assert!(out.join("graph.json").exists());
         assert!(out.join("manifest.json").exists());
         assert!(out.join("extractions-cache.json").exists());
+        assert!(out.join("GRAPH_REPORT.md").exists());
+        let initial_report = fs::read_to_string(out.join("GRAPH_REPORT.md")).expect("read report");
+        assert!(initial_report.contains("# Graph Report - repo"));
+        assert!(initial_report.contains("## Summary"));
+        assert!(initial_report.contains("## Top God Nodes"));
+        assert!(initial_report.contains("## Community Breakdown"));
+        assert!(initial_report.contains("## Surprising / Cross-Community Bridge Edges"));
 
         let initial_graph = load_graph(out.join("graph.bin").to_str().unwrap()).expect("load graph");
         let initial_labels: BTreeSet<String> = initial_graph
@@ -1309,6 +1472,69 @@ mod tests {
         assert_eq!(stats_fallback.reused_files, 0);
         assert_eq!(stats_fallback.reparsed_files, 2);
         assert!(out.join("manifest.json").exists());
+        assert!(out.join("GRAPH_REPORT.md").exists());
+        let updated_report = fs::read_to_string(out.join("GRAPH_REPORT.md")).expect("read report");
+        assert!(updated_report.contains("beta_v2"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parallel_extraction_is_deterministic_across_thread_counts() {
+        let tmp = std::env::temp_dir().join("graphify_cli_parallel_determinism_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("pkg")).expect("create pkg dir");
+
+        for i in 0..12 {
+            let py_src = format!(
+                "def func_{i}(x):\n    return helper_{i}(x)\n\ndef helper_{i}(y):\n    return y + {i}\n"
+            );
+            fs::write(tmp.join(format!("pkg/mod_{i:02}.py")), py_src).expect("write py file");
+        }
+        fs::write(
+            tmp.join("pkg/lib.rs"),
+            "pub fn rust_entry() { rust_helper(); }\nfn rust_helper() {}\n",
+        )
+        .expect("write rs file");
+        fs::write(
+            tmp.join("pkg/app.ts"),
+            "export function greet(name: string) { return formatName(name); }\nfunction formatName(n: string) { return n; }\n",
+        )
+        .expect("write ts file");
+
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        walk_dir(&tmp, &tmp, &mut files).expect("walk_dir");
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(files.len(), 14);
+
+        let single = extract_files_parallel_with_threads(&files, 1).expect("1-thread extract");
+        let multi = extract_files_parallel_with_threads(&files, 4).expect("4-thread extract");
+
+        assert_eq!(single.len(), multi.len());
+        let mut cache_single = BTreeMap::new();
+        let mut cache_multi = BTreeMap::new();
+        for ((p1, h1, b1), (p2, h2, b2)) in single.into_iter().zip(multi.into_iter()) {
+            assert_eq!(p1, p2);
+            assert_eq!(h1, h2);
+            assert_eq!(b1.nodes.len(), b2.nodes.len());
+            assert_eq!(b1.edges.len(), b2.edges.len());
+            cache_single.insert(p1, b1);
+            cache_multi.insert(p2, b2);
+        }
+
+        let mut arena_single = GraphArena::new();
+        resolve::resolve_into(&mut arena_single, &merge_batches(&cache_single));
+        cluster::cluster(&mut arena_single, 0);
+
+        let mut arena_multi = GraphArena::new();
+        resolve::resolve_into(&mut arena_multi, &merge_batches(&cache_multi));
+        cluster::cluster(&mut arena_multi, 0);
+
+        assert_eq!(codec::encode(&arena_single), codec::encode(&arena_multi));
+        assert_eq!(
+            codec::emit_graph_json(&arena_single),
+            codec::emit_graph_json(&arena_multi)
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

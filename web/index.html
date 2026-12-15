@@ -78,6 +78,38 @@
     touch-action: none;
   }
   #graph-canvas.dragging { cursor: grabbing; }
+  #graph-canvas.hovering { cursor: pointer; }
+  #hover-tooltip {
+    position: absolute;
+    z-index: 10;
+    display: none;
+    pointer-events: none;
+    max-width: 290px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: rgba(16, 22, 32, 0.96);
+    border: 1px solid #354764;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #hover-tooltip .tt-label {
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-word;
+  }
+  #hover-tooltip .tt-path {
+    color: var(--muted);
+    font-size: 11px;
+    word-break: break-all;
+    margin-top: 2px;
+  }
+  #hover-tooltip .tt-meta {
+    color: #b8c7dc;
+    font-size: 11px;
+    margin-top: 4px;
+  }
   #hud {
     position: absolute;
     left: 12px;
@@ -119,18 +151,98 @@
     border-left: 1px solid var(--panel-border);
   }
   .query-box {
-    padding: 12px;
+    padding: 10px 12px;
     border-bottom: 1px solid var(--panel-border);
   }
   .query-box h2 {
-    margin: 0 0 8px;
-    font-size: 12px;
+    margin: 0 0 7px;
+    font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--muted);
     font-weight: 600;
   }
   .query-row { display: flex; gap: 6px; }
+  .control-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .community-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+    max-height: 86px;
+    overflow-y: auto;
+  }
+  .comm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--panel-border);
+    background: #101620;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+    max-width: 100%;
+  }
+  .comm-chip:hover { border-color: var(--accent); color: var(--text); }
+  .comm-chip.active {
+    border-color: var(--accent);
+    background: #1c2c44;
+    color: var(--text);
+  }
+  .comm-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+  }
+  .comm-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 120px;
+  }
+  .path-summary {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 7px;
+    line-height: 1.45;
+  }
+  .path-summary strong { color: var(--text); }
+  .path-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .path-actions button {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+  .hop-card {
+    border: 1px solid var(--panel-border);
+    border-left: 3px solid #38e8ff;
+    border-radius: 6px;
+    background: #101620;
+    padding: 7px 8px;
+    margin-bottom: 6px;
+  }
+  .hop-card .hop-nodes {
+    color: var(--text);
+    font-weight: 600;
+    font-size: 12px;
+    word-break: break-word;
+  }
+  .hop-card .hop-link {
+    color: #7cc4ff;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: rgba(124, 196, 255, 0.4);
+  }
+  .hop-card .hop-link:hover { color: #b5ddff; }
   #query-input {
     flex: 1;
     min-width: 0;
@@ -194,12 +306,14 @@
     </select>
     <label class="file-btn" for="file-input">Load local .bin</label>
     <input id="file-input" type="file" accept=".bin,application/octet-stream">
+    <button id="open-repo-folder" type="button">Open Repo Folder</button>
     <button id="restore-opfs" type="button">Restore OPFS cache</button>
     <button id="reset-view" type="button">Reset view</button>
   </header>
 
   <main>
     <canvas id="graph-canvas" aria-label="Knowledge graph canvas"></canvas>
+    <div id="hover-tooltip" role="tooltip" aria-hidden="true"></div>
     <div id="status">Initializing WASM…</div>
     <div id="hud">
       <div class="hud-chip">Nodes: <strong id="metric-nodes">0</strong></div>
@@ -217,12 +331,32 @@
         <button id="query-run" type="button">Run</button>
       </div>
     </section>
+    <section class="query-box">
+      <h2>Communities</h2>
+      <select id="community-filter" class="control-select" aria-label="Filter by community">
+        <option value="-1">All communities</option>
+      </select>
+      <div id="community-legend" class="community-legend"></div>
+    </section>
+    <section class="query-box">
+      <h2>Path Finder</h2>
+      <div class="path-summary">
+        Start: <strong id="path-start-label">None</strong><br>
+        Selected: <strong id="path-selected-label">None</strong>
+      </div>
+      <div class="path-actions">
+        <button id="path-set-start" type="button" disabled>Set as Path Start</button>
+        <button id="path-find" type="button" disabled>Find Path to Selected</button>
+        <button id="path-clear" type="button" disabled>Clear</button>
+      </div>
+    </section>
     <section id="query-results">
       <p class="empty">Load a graph snapshot to explore it. Queries return JSON and matching nodes.</p>
     </section>
   </aside>
 </div>
 
+<script src="./ingest.js"></script>
 <script src="./hypervisor.js"></script>
 <script>
 (function () {
@@ -230,13 +364,22 @@
 
   var canvas = document.getElementById("graph-canvas");
   var ctx = canvas.getContext("2d");
+  var tooltipEl = document.getElementById("hover-tooltip");
   var statusEl = document.getElementById("status");
   var snapshotSelect = document.getElementById("snapshot-select");
   var fileInput = document.getElementById("file-input");
+  var openRepoBtn = document.getElementById("open-repo-folder");
   var restoreBtn = document.getElementById("restore-opfs");
   var resetBtn = document.getElementById("reset-view");
   var queryInput = document.getElementById("query-input");
   var queryRun = document.getElementById("query-run");
+  var communityFilterSelect = document.getElementById("community-filter");
+  var communityLegendEl = document.getElementById("community-legend");
+  var pathStartLabelEl = document.getElementById("path-start-label");
+  var pathSelectedLabelEl = document.getElementById("path-selected-label");
+  var pathSetStartBtn = document.getElementById("path-set-start");
+  var pathFindBtn = document.getElementById("path-find");
+  var pathClearBtn = document.getElementById("path-clear");
   var resultsEl = document.getElementById("query-results");
   var nodesEl = document.getElementById("metric-nodes");
   var edgesEl = document.getElementById("metric-edges");
@@ -259,6 +402,10 @@
   var imageData = null;
   var hasGraph = false;
   var statusText = "";
+  var activeCommunityFilter = -1;
+  var selectedNode = null;
+  var pathStartNode = null;
+  var hasActivePath = false;
 
   function setStatus(text, isError) {
     statusText = text;
@@ -314,12 +461,7 @@
     window.requestAnimationFrame(frame);
   }
 
-  function loadBytes(bytes, sourceLabel) {
-    var status = hypervisor.loadGraphBin(bytes);
-    if (status !== 0) {
-      setStatus("Failed to load " + sourceLabel + " (error " + status + ")", true);
-      return false;
-    }
+  function onGraphLoaded(byteLength, sourceLabel) {
     hasGraph = true;
     loaded = true;
     zoom = 1.0;
@@ -327,9 +469,25 @@
     panY = 0.0;
     layoutWarmup = 48;
     dirty = true;
+    activeCommunityFilter = -1;
+    selectedNode = null;
+    pathStartNode = null;
+    hasActivePath = false;
+    hideTooltip();
+    updatePathControls();
     updateMetrics();
-    setStatus("Loaded " + sourceLabel + " — " + bytes.length + " bytes");
+    setStatus("Loaded " + sourceLabel + " — " + byteLength + " bytes");
+    populateCommunities();
     populateGodNodes();
+  }
+
+  function loadBytes(bytes, sourceLabel) {
+    var status = hypervisor.loadGraphBin(bytes);
+    if (status !== 0) {
+      setStatus("Failed to load " + sourceLabel + " (error " + status + ")", true);
+      return false;
+    }
+    onGraphLoaded(bytes.length, sourceLabel);
     return true;
   }
 
@@ -400,6 +558,105 @@
     });
   }
 
+  function hideTooltip() {
+    tooltipEl.style.display = "none";
+    tooltipEl.setAttribute("aria-hidden", "true");
+    canvas.classList.remove("hovering");
+  }
+
+  function showTooltip(info, clientX, clientY, rect) {
+    var commText = "Community " + info.community +
+      (info.community_name ? " (" + info.community_name + ")" : "");
+    tooltipEl.innerHTML =
+      '<div class="tt-label">' + escapeHtml(info.label || ("Node #" + info.id)) + "</div>" +
+      (info.file_path ? '<div class="tt-path">' + escapeHtml(info.file_path) + "</div>" : "") +
+      '<div class="tt-meta">Degree ' + escapeHtml(info.degree) + " · " + escapeHtml(commText) + "</div>";
+    tooltipEl.style.display = "block";
+    tooltipEl.setAttribute("aria-hidden", "false");
+    canvas.classList.add("hovering");
+
+    var offsetX = clientX - rect.left + 14;
+    var offsetY = clientY - rect.top + 14;
+    var tipW = tooltipEl.offsetWidth || 220;
+    var tipH = tooltipEl.offsetHeight || 64;
+    if (offsetX + tipW > rect.width - 8) {
+      offsetX = Math.max(8, clientX - rect.left - tipW - 14);
+    }
+    if (offsetY + tipH > rect.height - 8) {
+      offsetY = Math.max(8, clientY - rect.top - tipH - 14);
+    }
+    tooltipEl.style.left = Math.round(offsetX) + "px";
+    tooltipEl.style.top = Math.round(offsetY) + "px";
+  }
+
+  function updatePathControls() {
+    pathStartLabelEl.textContent = pathStartNode
+      ? (pathStartNode.label + " (#" + pathStartNode.id + ")")
+      : "None";
+    pathSelectedLabelEl.textContent = selectedNode
+      ? (selectedNode.label + " (#" + selectedNode.id + ")")
+      : "None";
+    pathSetStartBtn.disabled = !loaded || !selectedNode;
+    pathFindBtn.disabled = !loaded || !pathStartNode || !selectedNode;
+    pathClearBtn.disabled = !loaded || (!hasActivePath && !pathStartNode);
+  }
+
+  function applyCommunityFilter(communityId) {
+    if (!loaded) return;
+    var cid = parseInt(communityId, 10);
+    if (!isFinite(cid)) cid = -1;
+    if (hypervisor.setCommunityFilter(cid) !== 0) return;
+    activeCommunityFilter = cid;
+    communityFilterSelect.value = String(cid);
+    var chips = communityLegendEl.querySelectorAll(".comm-chip");
+    for (var i = 0; i < chips.length; i++) {
+      var chipCid = parseInt(chips[i].getAttribute("data-community-id"), 10);
+      chips[i].classList.toggle("active", chipCid === cid);
+    }
+    layoutWarmup = Math.max(layoutWarmup, 20);
+    dirty = true;
+  }
+
+  function populateCommunities() {
+    communityFilterSelect.innerHTML = '<option value="-1">All communities</option>';
+    communityLegendEl.innerHTML = "";
+    var data = hypervisor.communitiesJson(20);
+    if (!data || !Array.isArray(data.communities)) return;
+
+    var allChip = document.createElement("button");
+    allChip.type = "button";
+    allChip.className = "comm-chip active";
+    allChip.setAttribute("data-community-id", "-1");
+    allChip.innerHTML = '<span class="comm-name">All</span>';
+    allChip.addEventListener("click", function () { applyCommunityFilter(-1); });
+    communityLegendEl.appendChild(allChip);
+
+    for (var i = 0; i < data.communities.length; i++) {
+      var comm = data.communities[i];
+      var opt = document.createElement("option");
+      opt.value = String(comm.id);
+      opt.textContent = comm.label + " (" + comm.node_count + ")";
+      communityFilterSelect.appendChild(opt);
+
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "comm-chip";
+      chip.setAttribute("data-community-id", String(comm.id));
+      chip.title = comm.label + " (" + comm.node_count + " nodes)";
+      chip.innerHTML =
+        '<span class="comm-swatch" style="background:' + escapeHtml(comm.color) + '"></span>' +
+        '<span class="comm-name">' + escapeHtml(comm.label) + "</span>" +
+        "<span>" + escapeHtml(comm.node_count) + "</span>";
+      (function (cid) {
+        chip.addEventListener("click", function () {
+          applyCommunityFilter(activeCommunityFilter === cid ? -1 : cid);
+        });
+      })(comm.id);
+      communityLegendEl.appendChild(chip);
+    }
+    communityFilterSelect.value = "-1";
+  }
+
   canvas.addEventListener("mousedown", function (ev) {
     dragging = true;
     moved = false;
@@ -407,9 +664,27 @@
     downY = ev.clientY;
     lastX = ev.clientX;
     lastY = ev.clientY;
+    hideTooltip();
     canvas.classList.add("dragging");
     ev.preventDefault();
   });
+
+  canvas.addEventListener("mousemove", function (ev) {
+    if (dragging || !loaded || !hasGraph) return;
+    var rect = canvas.getBoundingClientRect();
+    var scaleX = canvas.width / Math.max(1, rect.width);
+    var scaleY = canvas.height / Math.max(1, rect.height);
+    var px = (ev.clientX - rect.left) * scaleX;
+    var py = (ev.clientY - rect.top) * scaleY;
+    var hovered = hypervisor.hoverNode(px, py, canvas.width, canvas.height, zoom, panX, panY);
+    if (hovered) {
+      showTooltip(hovered, ev.clientX, ev.clientY, rect);
+    } else {
+      hideTooltip();
+    }
+  });
+
+  canvas.addEventListener("mouseleave", hideTooltip);
 
   window.addEventListener("mousemove", function (ev) {
     if (!dragging) return;
@@ -446,6 +721,8 @@
     if (picked >= 0) {
       showNodeInfo(picked);
     } else if (hypervisor.selectNode(-1) === 0) {
+      selectedNode = null;
+      updatePathControls();
       dirty = true;
     }
   }
@@ -492,6 +769,40 @@
       setStatus("Could not read file: " + (err && err.message ? err.message : err), true);
     }).finally(function () {
       fileInput.value = "";
+    });
+  });
+
+  openRepoBtn.addEventListener("click", function () {
+    if (typeof window.showDirectoryPicker !== "function") {
+      setStatus("Directory picker is not supported in this browser.", true);
+      return;
+    }
+    if (typeof GraphifyIngest === "undefined") {
+      setStatus("GraphifyIngest helper failed to load.", true);
+      return;
+    }
+    openRepoBtn.disabled = true;
+    window.showDirectoryPicker().then(function (dirHandle) {
+      var repoName = (dirHandle && dirHandle.name) ? dirHandle.name : "repository";
+      setStatus("Scanning " + repoName + "…");
+      return GraphifyIngest.walkDirectoryHandle(dirHandle, {
+        onProgress: function (info) {
+          if (info.filesFound === 1 || info.filesFound % 50 === 0) {
+            setStatus("Scanning " + repoName + "… " + info.filesFound + " files");
+          }
+        }
+      }).then(function (files) {
+        setStatus("Ingesting " + files.length + " files from " + repoName + "…");
+        var bundle = GraphifyIngest.packFileBundle(files);
+        var graphBin = hypervisor.ingestBundle(bundle);
+        onGraphLoaded(graphBin.length, repoName + " (" + files.length + " files)");
+        return storeInOpfs(graphBin);
+      });
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      setStatus("Could not ingest folder: " + (err && err.message ? err.message : err), true);
+    }).finally(function () {
+      openRepoBtn.disabled = false;
     });
   });
 
@@ -564,6 +875,8 @@
       return;
     }
     var node = info.node;
+    selectedNode = { id: node.id, label: node.label || node.key || ("Node #" + node.id) };
+    updatePathControls();
     var html = "<h3>Selected node</h3>";
     html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
     html += '<div class="node-title">' + escapeHtml(node.label || node.key) + "</div>";
@@ -589,6 +902,64 @@
     html += "<h3>Node info JSON</h3><pre id=\"json-output\">" +
       escapeHtml(JSON.stringify(info, null, 2)) + "</pre>";
     resultsEl.innerHTML = html;
+    bindNodeCards();
+  }
+
+  function showPathResult(result) {
+    if (!result) {
+      resultsEl.innerHTML = '<p class="empty">Path lookup failed.</p>';
+      return;
+    }
+    if (!result.found) {
+      hasActivePath = false;
+      updatePathControls();
+      resultsEl.innerHTML =
+        "<h3>Shortest path</h3>" +
+        '<p class="empty">No path found between node #' + escapeHtml(result.src) +
+        " and node #" + escapeHtml(result.dst) + ".</p>";
+      return;
+    }
+    hasActivePath = true;
+    updatePathControls();
+    var hops = result.path || [];
+    var html = "<h3>Shortest path (" + escapeHtml(result.hops) + " hop" +
+      (result.hops === 1 ? "" : "s") + ")</h3>";
+    html += '<div class="node-meta" style="margin-bottom:8px">' +
+      "Cost " + escapeHtml(Number(result.cost || 0).toFixed(2)) +
+      (result.weakest_provenance ? " · weakest " + escapeHtml(result.weakest_provenance) : "") +
+      "</div>";
+    if (hops.length === 0) {
+      html += '<p class="empty">Source and destination are the same node.</p>';
+    }
+    for (var i = 0; i < hops.length; i++) {
+      var hop = hops[i];
+      html += '<div class="hop-card">';
+      html += '<div class="hop-nodes">' + (i + 1) + ". " +
+        '<span class="hop-link" data-node-id="' + escapeHtml(hop.from) + '">' +
+        escapeHtml(hop.from_label || ("#" + hop.from)) + "</span>" +
+        " → " +
+        '<span class="hop-link" data-node-id="' + escapeHtml(hop.to) + '">' +
+        escapeHtml(hop.to_label || ("#" + hop.to)) + "</span>" +
+        "</div>";
+      html += '<div class="node-meta">' + escapeHtml(hop.relation) +
+        " · " + escapeHtml(hop.provenance) +
+        " · weight " + escapeHtml(hop.weight) + "</div>";
+      html += "</div>";
+    }
+    resultsEl.innerHTML = html;
+    var links = resultsEl.querySelectorAll(".hop-link");
+    for (var j = 0; j < links.length; j++) {
+      (function (el) {
+        el.addEventListener("click", function () {
+          var id = parseInt(el.getAttribute("data-node-id"), 10);
+          if (!isFinite(id)) return;
+          if (hypervisor.selectNode(id) === 0) {
+            dirty = true;
+          }
+          showNodeInfo(id);
+        });
+      })(links[j]);
+    }
   }
 
   function showQueryResult(result) {
@@ -634,6 +1005,37 @@
     }
     showQueryResult(result);
   }
+
+  communityFilterSelect.addEventListener("change", function () {
+    applyCommunityFilter(communityFilterSelect.value);
+  });
+
+  pathSetStartBtn.addEventListener("click", function () {
+    if (!selectedNode) return;
+    pathStartNode = { id: selectedNode.id, label: selectedNode.label };
+    updatePathControls();
+  });
+
+  pathFindBtn.addEventListener("click", function () {
+    if (!loaded || !pathStartNode || !selectedNode) return;
+    var result = hypervisor.pathJson(pathStartNode.id, selectedNode.id);
+    dirty = true;
+    showPathResult(result);
+  });
+
+  pathClearBtn.addEventListener("click", function () {
+    if (!loaded) return;
+    hypervisor.clearPath();
+    hasActivePath = false;
+    pathStartNode = null;
+    updatePathControls();
+    dirty = true;
+    if (selectedNode) {
+      showNodeInfo(selectedNode.id);
+    } else {
+      populateGodNodes();
+    }
+  });
 
   queryRun.addEventListener("click", runQuery);
   queryInput.addEventListener("keydown", function (ev) {
