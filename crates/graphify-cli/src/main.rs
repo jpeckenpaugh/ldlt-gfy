@@ -4,7 +4,9 @@ mod host_std;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,6 +15,7 @@ use graphify_core::abi::HostAbi;
 use graphify_core::analyze;
 use graphify_core::arena::GraphArena;
 use graphify_core::cluster;
+use graphify_core::codec;
 use graphify_core::ir::{
     ExtractionBatch, RawEdge, RawHyperedge, RawMetadata, RawNode, RawValue,
 };
@@ -39,15 +42,61 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("build") => {
+            let rest = &args[1..];
+            let mut repo_dir: Option<&str> = None;
+            let mut out_dir: Option<&str> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                let arg = rest[i].as_str();
+                if arg == "--out" {
+                    if i + 1 >= rest.len() {
+                        eprintln!(
+                            "usage: graphify-cli build <repo_dir> [--out <out_dir>]"
+                        );
+                        return ExitCode::from(2);
+                    }
+                    if out_dir.is_some() {
+                        eprintln!("duplicate --out option");
+                        return ExitCode::from(2);
+                    }
+                    out_dir = Some(rest[i + 1].as_str());
+                    i += 2;
+                } else if arg.starts_with("--") {
+                    eprintln!("unknown option: {arg}");
+                    return ExitCode::from(2);
+                } else if repo_dir.is_none() {
+                    repo_dir = Some(arg);
+                    i += 1;
+                } else {
+                    eprintln!(
+                        "usage: graphify-cli build <repo_dir> [--out <out_dir>]"
+                    );
+                    return ExitCode::from(2);
+                }
+            }
+            let Some(repo_dir) = repo_dir else {
+                eprintln!("usage: graphify-cli build <repo_dir> [--out <out_dir>]");
+                return ExitCode::from(2);
+            };
+            let out_dir = out_dir.unwrap_or("graphify-out");
+            match build(repo_dir, out_dir) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("build failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(other) => {
             eprintln!(
-                "unknown subcommand: {other}\nusage: graphify-cli verify-oracle <extractions.json> <graph.json>"
+                "unknown subcommand: {other}\nusage: graphify-cli verify-oracle <extractions.json> <graph.json>\n       graphify-cli build <repo_dir> [--out <out_dir>]"
             );
             ExitCode::from(2)
         }
         None => {
             eprintln!(
-                "usage: graphify-cli verify-oracle <extractions.json> <graph.json>"
+                "usage: graphify-cli verify-oracle <extractions.json> <graph.json>\n       graphify-cli build <repo_dir> [--out <out_dir>]"
             );
             ExitCode::from(2)
         }
@@ -275,6 +324,140 @@ struct OracleLinkDto {
     target: String,
     #[serde(default)]
     relation: String,
+}
+
+// ---------------------------------------------------------------------------
+// build command.
+// ---------------------------------------------------------------------------
+
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    "dist",
+    "build",
+];
+
+fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
+    let started = Instant::now();
+    let repo_path = Path::new(repo_dir);
+    if !repo_path.is_dir() {
+        return Err(format!("{repo_dir} is not a directory"));
+    }
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    walk_dir(repo_path, repo_path, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut batch = ExtractionBatch::new();
+    let mut file_count = 0usize;
+    for (rel_path, path) in &files {
+        let source = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let extracted = graphify_parse::extract_file(rel_path, &source);
+        batch.nodes.extend(extracted.nodes);
+        batch.edges.extend(extracted.edges);
+        batch.hyperedges.extend(extracted.hyperedges);
+        batch.input_tokens += extracted.input_tokens;
+        batch.output_tokens += extracted.output_tokens;
+        file_count += 1;
+    }
+
+    let mut arena = GraphArena::new();
+    let resolve_report = resolve::resolve_into(&mut arena, &batch);
+    let cluster_result = cluster::cluster(&mut arena, 0);
+    let god_nodes = analyze::god_nodes(&arena, 10);
+    let bridge_count = analyze::all_bridge_edges(&arena).len();
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create {out_dir}: {e}"))?;
+    let bin_path = Path::new(out_dir).join("graph.bin");
+    let json_path = Path::new(out_dir).join("graph.json");
+    fs::write(&bin_path, codec::encode(&arena))
+        .map_err(|e| format!("failed to write {}: {e}", bin_path.display()))?;
+    fs::write(&json_path, codec::emit_graph_json(&arena))
+        .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
+
+    let elapsed = started.elapsed();
+    println!("Graphify build complete");
+    println!("========================");
+    println!("Repository: {repo_dir}");
+    println!("Files:      {file_count}");
+    println!(
+        "Extracted:  {} nodes, {} edges, {} hyperedges",
+        batch.nodes.len(),
+        batch.edges.len(),
+        batch.hyperedges.len()
+    );
+    println!(
+        "Resolved:   +{} nodes, {} merged, +{} edges ({} merged, {} skipped)",
+        resolve_report.nodes_added,
+        resolve_report.nodes_merged,
+        resolve_report.edges_added,
+        resolve_report.edges_merged,
+        resolve_report.edges_skipped
+    );
+    println!(
+        "Clustered:  {} communities (modularity {:.4}); {} bridge edges; top god node: {}",
+        cluster_result.community_count,
+        cluster_result.modularity_after,
+        bridge_count,
+        god_nodes
+            .first()
+            .map(|g| format!("{} ({})", g.key, g.degree))
+            .unwrap_or_else(|| "none".to_string())
+    );
+    println!("Output:     {} and {}", bin_path.display(), json_path.display());
+    println!(
+        "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
+        arena.nodes.len(),
+        arena.edges.len(),
+        cluster_result.community_count,
+        elapsed.as_secs_f64()
+    );
+    Ok(())
+}
+
+fn walk_dir(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?;
+    let mut entries: Vec<_> = entries
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
+        if file_type.is_dir() {
+            let name = entry.file_name();
+            if SKIP_DIRS.iter().any(|skip| name == std::ffi::OsStr::new(skip)) {
+                continue;
+            }
+            walk_dir(root, &path, out)?;
+        } else if file_type.is_file() {
+            let rel_path = path
+                .strip_prefix(root)
+                .map_err(|e| format!("failed to relativize {}: {e}", path.display()))?;
+            let rel = rel_path
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if graphify_parse::supports_path(&rel) {
+                out.push((rel, path));
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
