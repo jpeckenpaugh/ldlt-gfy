@@ -531,6 +531,10 @@ pub struct GraphArena {
     pub outgoing: Csr,
     /// Incoming CSR adjacency (edges grouped by `dst`).
     pub incoming: Csr,
+    /// PRNG seed used for deterministic clustering (stored as graph metadata).
+    pub seed: u64,
+    /// Human-readable community labels keyed by assigned community ID.
+    pub community_labels: BTreeMap<CommunityId, String>,
 }
 
 impl GraphArena {
@@ -547,6 +551,8 @@ impl GraphArena {
             edges: EdgeTable::with_capacity(edges),
             outgoing: Csr::default(),
             incoming: Csr::default(),
+            seed: 0,
+            community_labels: BTreeMap::new(),
         }
     }
 
