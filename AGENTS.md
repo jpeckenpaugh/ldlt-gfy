@@ -22,8 +22,8 @@
 - `Dockerfile.index` builds the minimal static `musl` `gfy-index` image (`FROM scratch`) used by the release/graph-index workflows.
 
 ## Publishing
-- Published crates: `gfy-core`, `gfy-parse`, `gfy` (0.2.0). Publish in that order. `gfy-wasm` is at workspace version 0.2.0 but not yet published to crates.io.
-- Manifests use `version` + `path` for inter-crate dependencies; keep versions in sync when releasing (`0.2.0` currently across all workspace crates).
+- Published crates: `gfy-core`, `gfy-parse`, `gfy` (0.2.1). Publish in that order. `gfy-wasm` is at workspace version 0.2.1 but not yet published to crates.io.
+- Manifests use `version` + `path` for inter-crate dependencies; keep versions in sync when releasing (`0.2.1` currently across all workspace crates).
 - Each crate includes its own `LICENSE` and `NOTICE` copies; update them alongside the root files.
 
 ## Rules & Verification
