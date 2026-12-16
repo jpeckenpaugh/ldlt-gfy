@@ -4,6 +4,8 @@
 
 Deterministic Rust & WebAssembly knowledge-graph engine and zero-CDN browser explorer — a clean-room Rust port and architectural inversion of [`Graphify-Labs/graphify`](https://github.com/Graphify-Labs/graphify). Published on crates.io as [`gfy`](https://crates.io/crates/gfy), [`gfy-core`](https://crates.io/crates/gfy-core), and [`gfy-parse`](https://crates.io/crates/gfy-parse).
 
+**Live web demo:** https://gfy.lodolite.net/
+
 ## Overview
 
 `gfy` extracts symbols, imports, calls, and cross-file references from source repositories, resolves them into a compact integer-indexed graph arena, partitions subsystems via deterministic seeded modularity clustering, and exports both zero-copy binary snapshots (`graph.bin`) and Python-oracle-compatible `graph.json` + `GRAPH_REPORT.md`. It can also resolve a GitHub branch, tag, release, or commit, build a cached snapshot of that point in time, and serve an embedded browser explorer locally.
@@ -137,7 +139,7 @@ gfy verify-oracle \
 
 ## Browser Explorer (`web/`)
 
-The browser explorer runs `gfy-wasm` directly in a Web Worker with zero external CDN dependencies. For normal use, `gfy demo` serves the embedded copy. The repository `web/` directory is the static development copy and includes the sample snapshot used by `web/index.html`:
+The browser explorer runs `gfy-wasm` directly in a Web Worker with zero external CDN dependencies. It is deployed to **https://gfy.lodolite.net/** from `web/` via GitHub Pages (`.github/workflows/pages.yml`). For local use, `gfy demo` serves the embedded copy. The repository `web/` directory is the static development copy and includes the sample snapshot used by `web/index.html`:
 
 1. Serve the `web/` directory over HTTP (required for WebAssembly and Web Workers):
 

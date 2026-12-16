@@ -13,6 +13,7 @@
 
 ## CI & Tooling
 - `.github/workflows/ci.yml` runs `make check`, `make test`, and `make verify-oracle` on pushes to `main` and pull requests.
+- `.github/workflows/pages.yml` deploys the `web/` demo to GitHub Pages at https://gfy.lodolite.net/ (`web/CNAME`).
 - `Makefile` targets: `check`, `test`, `verify-oracle`, `build`, `bench`.
 - `Dockerfile` builds the release `gfy` binary and serves the embedded demo on port 8080.
 
