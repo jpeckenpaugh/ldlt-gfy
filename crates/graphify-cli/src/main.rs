@@ -1,5 +1,6 @@
 //! `graphify-cli`: native host wrapper around `graphify-core` and `graphify-parse`.
 
+mod github;
 mod host_std;
 mod report;
 
@@ -73,6 +74,20 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("build-github") => match github::cmd_build_github(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("build-github failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("github-refs") => match github::cmd_github_refs(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("github-refs failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some("query") => run_query_cli(&args[1..]),
         Some("path") => {
             if args.len() != 4 {
@@ -706,6 +721,15 @@ struct UpdateStats {
 }
 
 fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
+    build_named(repo_dir, out_dir, None, true)
+}
+
+fn build_named(
+    repo_dir: &str,
+    out_dir: &str,
+    repo_name_override: Option<&str>,
+    announce: bool,
+) -> Result<(), String> {
     let started = Instant::now();
     let repo_path = Path::new(repo_dir);
     if !repo_path.is_dir() {
@@ -732,54 +756,58 @@ fn build(repo_dir: &str, out_dir: &str) -> Result<(), String> {
     let god_nodes = analyze::god_nodes(&arena, 10);
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
-    let repo_name = repo_display_name(repo_dir);
+    let repo_name = repo_name_override
+        .map(str::to_string)
+        .unwrap_or_else(|| repo_display_name(repo_dir));
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let outputs = write_outputs(out_dir, &repo_name, &arena, &manifest, &cache, elapsed_ms)?;
 
-    let elapsed = started.elapsed();
-    println!("Graphify build complete");
-    println!("========================");
-    println!("Repository: {repo_dir}");
-    println!("Files:      {file_count}");
-    println!(
-        "Extracted:  {} nodes, {} edges, {} hyperedges",
-        batch.nodes.len(),
-        batch.edges.len(),
-        batch.hyperedges.len()
-    );
-    println!(
-        "Resolved:   +{} nodes, {} merged, +{} edges ({} merged, {} skipped)",
-        resolve_report.nodes_added,
-        resolve_report.nodes_merged,
-        resolve_report.edges_added,
-        resolve_report.edges_merged,
-        resolve_report.edges_skipped
-    );
-    println!(
-        "Clustered:  {} communities (modularity {:.4}); {} bridge edges; top god node: {}",
-        cluster_result.community_count,
-        cluster_result.modularity_after,
-        bridge_count,
-        god_nodes
-            .first()
-            .map(|g| format!("{} ({})", g.key, g.degree))
-            .unwrap_or_else(|| "none".to_string())
-    );
-    println!(
-        "Output:     {}, {}, {}, {}, {}",
-        outputs.bin_path.display(),
-        outputs.json_path.display(),
-        outputs.manifest_path.display(),
-        outputs.cache_path.display(),
-        outputs.report_path.display()
-    );
-    println!(
-        "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
-        arena.nodes.len(),
-        arena.edges.len(),
-        cluster_result.community_count,
-        elapsed.as_secs_f64()
-    );
+    if announce {
+        let elapsed = started.elapsed();
+        println!("Graphify build complete");
+        println!("========================");
+        println!("Repository: {repo_dir}");
+        println!("Files:      {file_count}");
+        println!(
+            "Extracted:  {} nodes, {} edges, {} hyperedges",
+            batch.nodes.len(),
+            batch.edges.len(),
+            batch.hyperedges.len()
+        );
+        println!(
+            "Resolved:   +{} nodes, {} merged, +{} edges ({} merged, {} skipped)",
+            resolve_report.nodes_added,
+            resolve_report.nodes_merged,
+            resolve_report.edges_added,
+            resolve_report.edges_merged,
+            resolve_report.edges_skipped
+        );
+        println!(
+            "Clustered:  {} communities (modularity {:.4}); {} bridge edges; top god node: {}",
+            cluster_result.community_count,
+            cluster_result.modularity_after,
+            bridge_count,
+            god_nodes
+                .first()
+                .map(|g| format!("{} ({})", g.key, g.degree))
+                .unwrap_or_else(|| "none".to_string())
+        );
+        println!(
+            "Output:     {}, {}, {}, {}, {}",
+            outputs.bin_path.display(),
+            outputs.json_path.display(),
+            outputs.manifest_path.display(),
+            outputs.cache_path.display(),
+            outputs.report_path.display()
+        );
+        println!(
+            "Nodes: {}  Edges: {}  Communities: {}  Elapsed: {:.3}s",
+            arena.nodes.len(),
+            arena.edges.len(),
+            cluster_result.community_count,
+            elapsed.as_secs_f64()
+        );
+    }
     Ok(())
 }
 
@@ -1135,6 +1163,8 @@ fn usage_text() -> &'static str {
     "usage: graphify-cli verify-oracle <extractions.json> <graph.json>\n\
             graphify-cli build <repo_dir> [--out <out_dir>]\n\
             graphify-cli update <repo_dir> [--out <out_dir>]\n\
+            graphify-cli build-github <owner/repo|url> [ref] [--ref|--branch|--tag|--release|--commit <value>] [--out <out_dir>]\n\
+            graphify-cli github-refs <owner/repo|url> [--kind branches|tags|releases|commits|all] [--limit N] [--json]\n\
             graphify-cli query <graph.bin> <term> [--depth N] [--budget N]\n\
             graphify-cli path <graph.bin> <src> <dst>\n\
             graphify-cli explain <graph.bin> <node>\n\

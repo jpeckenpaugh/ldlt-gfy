@@ -56,6 +56,25 @@ cargo run --release -p graphify-cli -- explain graphify-out/graph.bin <node>
 cargo run --release -p graphify-cli -- export graphify-out/graph.bin out.json
 ```
 
+### Build from GitHub
+
+Resolve a repository + branch/tag/release/commit to an immutable commit SHA, download and extract that snapshot, and build a graph cached under `owner/repo/<sha>` (default cache: `.graphify-github-cache/`):
+
+```bash
+# List selectable branches, tags, releases, and commits
+cargo run --release -p graphify-cli -- github-refs rust-lang/rust --kind all --limit 20
+
+# Branch, tag, release (or "latest"), or commit
+cargo run --release -p graphify-cli -- build-github rust-lang/rust --branch stable --out graphify-out
+cargo run --release -p graphify-cli -- build-github rust-lang/rust --release latest --out graphify-out
+cargo run --release -p graphify-cli -- build-github rust-lang/rust --commit <sha> --out graphify-out
+
+# Generic ref / positional form
+cargo run --release -p graphify-cli -- build-github octocat/Hello-World master
+```
+
+Supports `owner/repo` or full GitHub URLs. Private repos and higher API limits use `--token` or `GITHUB_TOKEN`/`GH_TOKEN`. Each build writes `metadata.json` alongside the graph outputs with the repository, ref, kind, and commit SHA.
+
 ### Verify Oracle Parity
 
 Compare `graphify-core` resolution and analysis against frozen Python oracle fixtures:
