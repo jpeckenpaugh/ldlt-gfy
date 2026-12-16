@@ -1,4 +1,6 @@
-# `graphify-rs`: Deterministic Rust & WebAssembly Knowledge-Graph Appliance
+# `graphify-rs` (now `gfy`): Deterministic Rust & WebAssembly Knowledge-Graph Appliance
+
+> **Implementation status:** This document is the original architectural specification. The project is now published as `gfy` (`gfy-core`, `gfy-parse`, and `gfy` on crates.io). The native CLI implements `build`, `update`, `query`, `path`, `explain`, `export`, `verify-oracle`, `build-github`, `github-refs`, and `demo` (embedded localhost web explorer). Several Phase 2 ideas below remain future goals rather than current behavior: `gfy-wasm` uses pure-Rust structural ingestion rather than compiling the C `tree-sitter` grammars to WebAssembly, OPFS stores `graph.bin` directly (no SQLite-WASM tables), and GitHub snapshot fetching uses `curl`/`tar` (native host) rather than in-browser archive fetching. See `README.md` for current usage.
 
 ## 1. Vision & Architectural Thesis
 

@@ -1,11 +1,11 @@
-graphify-rs
-Copyright 2026 graphify-rs contributors.
+gfy (formerly graphify-rs)
+Copyright 2026 gfy contributors.
 
 This product is licensed under the Apache License, Version 2.0.
 
 Clean-Room Attribution
 ----------------------
-graphify-rs is a clean-room Rust and WebAssembly implementation inspired by
+gfy is a clean-room Rust and WebAssembly implementation inspired by
 Graphify (https://github.com/Graphify-Labs/graphify).
 
 Upstream Graphify Notice:
