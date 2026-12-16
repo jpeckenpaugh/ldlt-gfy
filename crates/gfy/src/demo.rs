@@ -20,6 +20,7 @@ struct DemoGraph {
 }
 
 struct DemoArgs {
+    host: String,
     port: u16,
     graph: Option<String>,
     open: bool,
@@ -32,20 +33,29 @@ struct Response<'a> {
 }
 
 fn demo_usage() -> &'static str {
-    "usage: gfy demo [--port N] [--graph <graph.bin>] [--no-open]"
+    "usage: gfy demo [--host ADDR] [--port N] [--graph <graph.bin>] [--no-open]"
 }
 
 fn parse_demo_args(rest: &[String]) -> Result<DemoArgs, String> {
     let usage = demo_usage();
+    let cfg = crate::config::get();
     let mut args = DemoArgs {
-        port: 0,
+        host: cfg.demo_host.clone(),
+        port: cfg.demo_port,
         graph: None,
-        open: true,
+        open: cfg.demo_open_browser,
     };
     let mut i = 0;
     while i < rest.len() {
         let arg = rest[i].as_str();
         match arg {
+            "--host" => {
+                if i + 1 >= rest.len() {
+                    return Err(format!("missing value for --host\n{usage}"));
+                }
+                args.host = rest[i + 1].clone();
+                i += 2;
+            }
             "--port" => {
                 if i + 1 >= rest.len() {
                     return Err(format!("missing value for --port\n{usage}"));
@@ -229,8 +239,9 @@ pub(crate) fn cmd_demo(rest: &[String]) -> Result<(), String> {
         Some(path) => Some(load_demo_graph(path)?),
         None => None,
     };
-    let listener = TcpListener::bind(("127.0.0.1", args.port))
-        .map_err(|e| format!("failed to bind 127.0.0.1:{}: {e}", args.port))?;
+    let bind_addr = format!("{}:{}", args.host, args.port);
+    let listener = TcpListener::bind(&bind_addr)
+        .map_err(|e| format!("failed to bind {bind_addr}: {e}"))?;
     let addr = listener
         .local_addr()
         .map_err(|e| format!("failed to read listener address: {e}"))?;
@@ -278,9 +289,16 @@ mod tests {
         assert!(!parsed.open);
 
         let defaults = parse_demo_args(&[]).expect("parse");
-        assert_eq!(defaults.port, 0);
+        let cfg = crate::config::get();
+        assert_eq!(defaults.host, cfg.demo_host);
+        assert_eq!(defaults.port, cfg.demo_port);
+        assert_eq!(defaults.open, cfg.demo_open_browser);
         assert!(defaults.graph.is_none());
-        assert!(defaults.open);
+
+        let custom = parse_demo_args(&strings(&["--host", "0.0.0.0", "--port", "3000"]))
+            .expect("parse");
+        assert_eq!(custom.host, "0.0.0.0");
+        assert_eq!(custom.port, 3000);
 
         assert!(parse_demo_args(&strings(&["--port", "not-a-port"])).is_err());
         assert!(parse_demo_args(&strings(&["--port"])).is_err());

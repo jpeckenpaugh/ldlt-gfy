@@ -35,6 +35,28 @@ cargo build --release -p gfy
 
 The examples below assume `gfy` is on your `PATH`; from a checkout, prefix commands with `cargo run --release -p gfy --` instead.
 
+### Docker
+
+```bash
+docker build -t gfy .
+docker run --rm -p 8080:8080 gfy          # serves the embedded web demo on port 8080
+docker run --rm -v "$PWD:/work" gfy build . --out graphify-out
+```
+
+### Configuration
+
+Defaults live in [`config/default.toml`](config/default.toml) and are loaded from `./config/default.toml` (or the path in `$GFY_CONFIG`); CLI flags override file values.
+
+| Setting | Default | Used by |
+| --- | --- | --- |
+| `build.out_dir` | `graphify-out` | `build`, `update` |
+| `github.cache_dir` | `.graphify-github-cache` | `build-github` |
+| `github.api_url` | `https://api.github.com` | `build-github`, `github-refs` |
+| `github.max_download_mb` | `512` | `build-github` |
+| `demo.host` | `127.0.0.1` | `demo` |
+| `demo.port` | `0` (ephemeral) | `demo` |
+| `demo.open_browser` | `true` | `demo` |
+
 ### Build a knowledge graph
 
 Walks a repository, extracts files in parallel, resolves symbols, clusters communities, and writes `graph.bin`, `graph.json`, `manifest.json`, `extractions-cache.json`, and `GRAPH_REPORT.md`:
@@ -131,9 +153,13 @@ When changing browser assets, keep `web/` and `crates/gfy/web/` in sync (the lat
 ## Verification & Testing
 
 ```bash
-cargo check --workspace
-cargo test --workspace
+make check          # cargo check --workspace
+make test           # cargo test --workspace
+make verify-oracle  # Python oracle parity check
+make bench          # Python vs Rust cold-build speed benchmark
 ```
+
+GitHub Actions runs `make check`, `make test`, and `make verify-oracle` on every push to `main` and pull request (`.github/workflows/ci.yml`).
 
 ## License & Attribution
 

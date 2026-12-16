@@ -8,7 +8,13 @@
 - `crates/gfy`: Native host wrapper (`std`), `HostAbi` (`host_std.rs`), CLI binary `gfy` (`build`, `update`, `build-github`, `github-refs`, `demo`, `verify-oracle`, etc.), and embedded web demo assets in `crates/gfy/web/`.
 - `crates/gfy-wasm`: `wasm32-unknown-unknown` guest binary and browser ingest/render helpers (not yet published to crates.io).
 - `web/`: Static development copy of the browser explorer; keep its viewer assets in sync with `crates/gfy/web/`.
+- `config/default.toml`: Runtime defaults loaded by the `gfy` CLI (override path with `$GFY_CONFIG`).
 - `tests/oracle/fixtures/graphify/`: Frozen Python oracle snapshots (`manifest.json`, `extractions.json`, `graph.json`, `GRAPH_REPORT.md`, `queries.json`).
+
+## CI & Tooling
+- `.github/workflows/ci.yml` runs `make check`, `make test`, and `make verify-oracle` on pushes to `main` and pull requests.
+- `Makefile` targets: `check`, `test`, `verify-oracle`, `build`, `bench`.
+- `Dockerfile` builds the release `gfy` binary and serves the embedded demo on port 8080.
 
 ## Publishing
 - Published crates: `gfy-core`, `gfy-parse`, `gfy` (0.1.0). Publish in that order.
@@ -18,5 +24,5 @@
 ## Rules & Verification
 - Do **not** modify `./graphify/` (upstream submodule).
 - Keep `gfy-core` strictly `#![no_std]` + `alloc` with no external crates.
-- Run `cargo check --workspace` and `cargo test --workspace` after changes.
-- Run `cargo run --release -p gfy -- verify-oracle tests/oracle/fixtures/graphify/extractions.json tests/oracle/fixtures/graphify/graph.json` to check oracle parity.
+- Run `make check` and `make test` after changes (equivalently `cargo check --workspace` and `cargo test --workspace`).
+- Run `make verify-oracle` to check oracle parity.

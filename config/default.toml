@@ -1,0 +1,15 @@
+# Default runtime settings for gfy.
+# Loaded from ./config/default.toml (or $GFY_CONFIG); CLI flags override these.
+
+[build]
+out_dir = "graphify-out"
+
+[github]
+cache_dir = ".graphify-github-cache"
+api_url = "https://api.github.com"
+max_download_mb = 512
+
+[demo]
+host = "127.0.0.1"
+port = 0
+open_browser = true

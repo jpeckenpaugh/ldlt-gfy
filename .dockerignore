@@ -1,0 +1,7 @@
+.git
+.github
+target
+graphify
+graphify-out
+.graphify-github-cache
+tests/oracle/fixtures

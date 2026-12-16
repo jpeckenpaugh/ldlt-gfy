@@ -1,5 +1,6 @@
 //! `gfy`: native host wrapper around `gfy-core` and `gfy-parse`.
 
+mod config;
 mod demo;
 mod github;
 mod host_std;
@@ -27,6 +28,10 @@ use gfy_core::resolve;
 fn main() -> ExitCode {
     let host = host_std::StdHost::new(".");
     let _ = host.now_ms();
+    if let Err(err) = config::init() {
+        eprintln!("configuration error: {err}");
+        return ExitCode::from(2);
+    }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -51,7 +56,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            match build(repo_dir, out_dir) {
+            match build(repo_dir, &out_dir) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("build failed: {err}");
@@ -67,7 +72,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            match update(repo_dir, out_dir) {
+            match update(repo_dir, &out_dir) {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("update failed: {err}");
@@ -475,7 +480,7 @@ const SKIP_DIRS: &[&str] = &[
     "build",
 ];
 
-fn parse_repo_out_args<'a>(subcmd: &str, rest: &'a [String]) -> Result<(&'a str, &'a str), String> {
+fn parse_repo_out_args<'a>(subcmd: &str, rest: &'a [String]) -> Result<(&'a str, String), String> {
     let usage = format!("usage: gfy {subcmd} <repo_dir> [--out <out_dir>]");
     let mut repo_dir: Option<&str> = None;
     let mut out_dir: Option<&str> = None;
@@ -501,7 +506,9 @@ fn parse_repo_out_args<'a>(subcmd: &str, rest: &'a [String]) -> Result<(&'a str,
         }
     }
     let repo_dir = repo_dir.ok_or(usage)?;
-    let out_dir = out_dir.unwrap_or("graphify-out");
+    let out_dir = out_dir
+        .map(str::to_string)
+        .unwrap_or_else(|| config::get().build_out_dir.clone());
     Ok((repo_dir, out_dir))
 }
 
@@ -1173,7 +1180,7 @@ fn usage_text() -> &'static str {
             gfy update <repo_dir> [--out <out_dir>]\n\
             gfy build-github <owner/repo|url> [ref] [--ref|--branch|--tag|--release|--commit <value>] [--out <out_dir>]\n\
             gfy github-refs <owner/repo|url> [--kind branches|tags|releases|commits|all] [--limit N] [--json]\n\
-            gfy demo [--port N] [--graph <graph.bin>] [--no-open]\n\
+            gfy demo [--host ADDR] [--port N] [--graph <graph.bin>] [--no-open]\n\
             gfy query <graph.bin> <term> [--depth N] [--budget N]\n\
             gfy path <graph.bin> <src> <dst>\n\
             gfy explain <graph.bin> <node>\n\

@@ -78,7 +78,7 @@ fn parse_build_github_args(rest: &[String]) -> Result<BuildGithubArgs, String> {
     let mut out_dir: Option<String> = None;
     let mut cache_dir: Option<String> = None;
     let mut token: Option<String> = None;
-    let mut max_download_mb: u64 = 512;
+    let mut max_download_mb: u64 = crate::config::get().github_max_download_mb;
 
     let mut i = 0;
     while i < rest.len() {
@@ -156,7 +156,7 @@ fn parse_build_github_args(rest: &[String]) -> Result<BuildGithubArgs, String> {
 
     let cache_dir = cache_dir
         .or_else(|| std::env::var("GRAPHIFY_GITHUB_CACHE").ok().filter(|v| !v.is_empty()))
-        .unwrap_or_else(|| ".graphify-github-cache".to_string());
+        .unwrap_or_else(|| crate::config::get().github_cache_dir.clone());
     let token = token
         .or_else(|| std::env::var("GITHUB_TOKEN").ok().filter(|v| !v.is_empty()))
         .or_else(|| std::env::var("GH_TOKEN").ok().filter(|v| !v.is_empty()));
@@ -234,7 +234,12 @@ fn api_base() -> String {
     let raw = std::env::var("GRAPHIFY_GITHUB_API")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_API_URL.to_string());
+        .unwrap_or_else(|| crate::config::get().github_api_url.clone());
+    let raw = if raw.trim().is_empty() {
+        DEFAULT_API_URL.to_string()
+    } else {
+        raw
+    };
     raw.trim_end_matches('/').to_string()
 }
 
