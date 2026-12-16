@@ -18,7 +18,7 @@ on:
         type: string
         default: graphify-out
       upload_release_assets:
-        description: Upload graph.bin, graph.json, and SHA256SUMS to the GitHub release
+        description: Upload graph.bin, graph.bin.gz, graph.json.gz, and SHA256SUMS to the GitHub release
         required: false
         type: boolean
         default: true
@@ -88,12 +88,13 @@ jobs:
           print(f"Validated {bin_path} ({bin_path.stat().st_size} bytes) and {json_path} ({json_path.stat().st_size} bytes)")
           PY
 
-      - name: Generate SHA256SUMS
+      - name: Create deterministic gzip archives and SHA256SUMS
         env:
           OUT_DIR: ${{ inputs.out_dir }}
         run: |
           set -euo pipefail
-          (cd "$OUT_DIR" && sha256sum graph.bin graph.json > SHA256SUMS)
+          (cd "$OUT_DIR" && gzip -n -9 -k graph.bin graph.json)
+          (cd "$OUT_DIR" && sha256sum graph.bin graph.bin.gz graph.json graph.json.gz > SHA256SUMS)
           cat "$OUT_DIR/SHA256SUMS"
 
       - name: Attest build provenance
@@ -101,7 +102,8 @@ jobs:
         with:
           subject-path: |
             ${{ inputs.out_dir }}/graph.bin
-            ${{ inputs.out_dir }}/graph.json
+            ${{ inputs.out_dir }}/graph.bin.gz
+            ${{ inputs.out_dir }}/graph.json.gz
             ${{ inputs.out_dir }}/SHA256SUMS
 
       - name: Upload workflow artifacts
@@ -110,7 +112,8 @@ jobs:
           name: graph-index
           path: |
             ${{ inputs.out_dir }}/graph.bin
-            ${{ inputs.out_dir }}/graph.json
+            ${{ inputs.out_dir }}/graph.bin.gz
+            ${{ inputs.out_dir }}/graph.json.gz
             ${{ inputs.out_dir }}/SHA256SUMS
           if-no-files-found: error
 
@@ -124,6 +127,7 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG_NAME" \
             "$OUT_DIR/graph.bin" \
-            "$OUT_DIR/graph.json" \
+            "$OUT_DIR/graph.bin.gz" \
+            "$OUT_DIR/graph.json.gz" \
             "$OUT_DIR/SHA256SUMS" \
             --clobber
