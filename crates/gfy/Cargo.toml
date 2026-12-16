@@ -1,0 +1,21 @@
+[package]
+name = "gfy"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Deterministic knowledge-graph CLI for codebases, with GitHub snapshot builds and queries"
+repository = "https://github.com/jpeckenpaugh/ldlt-gfy"
+homepage = "https://github.com/jpeckenpaugh/ldlt-gfy"
+readme = "../../README.md"
+keywords = ["knowledge-graph", "cli", "code-analysis", "github", "graph"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "gfy"
+path = "src/main.rs"
+
+[dependencies]
+gfy-core = { version = "0.1.0", path = "../gfy-core" }
+gfy-parse = { version = "0.1.0", path = "../gfy-parse" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -7,8 +7,8 @@
 In the upstream Python implementation, the user runs a local Python CLI (`tree-sitter`, `networkx`, `leidenalg`) that batch-processes a repository into `graph.json` and emits a static, CDN-dependent `graph.html` snapshot for read-only viewing. **The browser is reduced to a passive display terminal.**
 
 `graphify-rs` inverts that topology:
-* **Core Engine as a `#![no_std]` State Machine:** All graph construction, cross-file symbol resolution, community detection, pathfinding, and query traversal live inside a dependency-free `#![no_std]` (+ `alloc`) Rust core (`graphify-core`) backed by an integer-indexed arena graph.
-* **Byte-for-Byte Runtime Parity:** The exact same core executes natively as a zero-dependency CLI binary (`graphify-cli`) and inside a browser tab compiled to `wasm32-unknown-unknown` (`graphify-wasm`).
+* **Core Engine as a `#![no_std]` State Machine:** All graph construction, cross-file symbol resolution, community detection, pathfinding, and query traversal live inside a dependency-free `#![no_std]` (+ `alloc`) Rust core (`gfy-core`) backed by an integer-indexed arena graph.
+* **Byte-for-Byte Runtime Parity:** The exact same core executes natively as a zero-dependency CLI binary (`gfy`) and inside a browser tab compiled to `wasm32-unknown-unknown` (`gfy-wasm`).
 * **Zero-Backend Browser Appliance:** In the browser, repositories are ingested directly via the File System Access API (or zip/tar archives), parsed via WASM-compiled `tree-sitter` grammars, persisted locally in OPFS / SQLite-in-WASM, and rendered directly to an interactive canvas/framebuffer with zero server round-trips and zero external CDNs.
 
 ---
@@ -31,8 +31,8 @@ Before optimizing or inverting the UI, build a faithful, deterministic Rust equi
    * Exact shortest-path hop sequences and god-node top-$K$ rankings.
 
 ### Phase 2: Architectural Inversion & Seam Extraction
-Once `graphify-cli` reaches parity with the Python oracle, inspect the seams and lower the runtime into a self-contained browser appliance:
-* Compile `graphify-core` + `graphify-parse` to `wasm32-unknown-unknown` with a custom bump/arena allocator for C `tree-sitter` parsers.
+Once `gfy` reaches parity with the Python oracle, inspect the seams and lower the runtime into a self-contained browser appliance:
+* Compile `gfy-core` + `gfy-parse` to `wasm32-unknown-unknown` with a custom bump/arena allocator for C `tree-sitter` parsers.
 * Replace filesystem I/O with a capability-gated host ABI (`HostAbi`) supporting native OS paths (CLI) and File System Access API + OPFS handles (Browser).
 * Replace static `vis-network` / `d3` HTML templates with a self-contained interactive WebGL2 / `rgba8888` framebuffer explorer (with `ldlt-fiveseven` crisp bitmap HUD overlays for metrics, node inspection, and query input).
 
@@ -45,7 +45,7 @@ graphify-rs/
 ├── Cargo.toml                  # Workspace manifest (resolver = "2")
 ├── concept.md                  # This architectural specification
 ├── crates/
-│   ├── graphify-core/          # #![no_std] + alloc pure graph, resolution, Leiden, query & serialization
+│   ├── gfy-core/          # #![no_std] + alloc pure graph, resolution, Leiden, query & serialization
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── arena.rs        # String interner, NodeId(u32), EdgeId(u32), CSR adjacency tables
@@ -56,16 +56,16 @@ graphify-rs/
 │   │       ├── query.rs        # BFS/DFS neighborhood expansion, shortest-path, node explain
 │   │       ├── codec.rs        # Zero-copy binary snapshot format (graph.bin) + Oracle JSON emitter
 │   │       └── abi.rs          # Capability-gated HostAbi trait (read_file, write_artifact, clock)
-│   ├── graphify-parse/         # Tree-sitter C grammar bindings + table-driven AST extractors
+│   ├── gfy-parse/         # Tree-sitter C grammar bindings + table-driven AST extractors
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── languages/      # python.rs, ts_js.rs, rust.rs, markdown.rs, ...
 │   │       └── wasm_alloc.rs   # Custom malloc/calloc/realloc/free shim for wasm32-unknown-unknown
-│   ├── graphify-cli/           # Native host wrapper (std): directory walker, incremental cache, oracle diff
+│   ├── gfy/           # Native host wrapper (std): directory walker, incremental cache, oracle diff
 │   │   └── src/
 │   │       ├── main.rs         # Subcommands: build, update, query, path, explain, export, verify-oracle
 │   │       └── host_std.rs     # Native filesystem implementation of HostAbi
-│   └── graphify-wasm/          # Browser guest binary (wasm32-unknown-unknown)
+│   └── gfy-wasm/          # Browser guest binary (wasm32-unknown-unknown)
 │       └── src/
 │           ├── lib.rs          # C-ABI / wasm-bindgen exports for JS hypervisor
 │           └── render.rs       # Force-directed layout stepper + rgba8888 software/HUD renderer
@@ -80,9 +80,9 @@ graphify-rs/
 
 ---
 
-## 4. Core Data Model (`graphify-core`)
+## 4. Core Data Model (`gfy-core`)
 
-Rather than mirroring Python `dict` and NetworkX objects internally, `graphify-core` uses flat, cache-friendly integer-indexed tables that serialize directly to a binary blob (`graph.bin`) or SQLite-WASM tables, emitting Python-compatible `graph.json` only at the export/oracle boundary.
+Rather than mirroring Python `dict` and NetworkX objects internally, `gfy-core` uses flat, cache-friendly integer-indexed tables that serialize directly to a binary blob (`graph.bin`) or SQLite-WASM tables, emitting Python-compatible `graph.json` only at the export/oracle boundary.
 
 ### Arena & Identifiers
 
@@ -126,7 +126,7 @@ Rather than mirroring Python `dict` and NetworkX objects internally, `graphify-c
 * Computes fast content hashes (BLAKE3 or SHA-256) per file so `update` re-parses only modified files and invalidates stale outgoing edges.
 
 
-2. **`extract` (`graphify-parse` $\rightarrow$ `ExtractionIR`)**
+2. **`extract` (`gfy-parse` $\rightarrow$ `ExtractionIR`)**
 * Runs `tree-sitter` queries per file to emit raw definitions, local scopes, import statements, call expressions, and doc comments without cross-file state—enabling embarrassingly parallel execution via `rayon` on native CLI or a pool of Web Workers in the browser.
 
 
@@ -150,7 +150,7 @@ Rather than mirroring Python `dict` and NetworkX objects internally, `graphify-c
 
 ## 6. Capability-Gated Host ABI (`HostAbi`)
 
-To keep `graphify-core` strictly `#![no_std]` and free of platform assumptions, all external side effects cross a minimal trait boundary:
+To keep `gfy-core` strictly `#![no_std]` and free of platform assumptions, all external side effects cross a minimal trait boundary:
 
 ```rust
 pub trait HostAbi {
@@ -166,8 +166,8 @@ pub trait HostAbi {
 
 ```
 
-* **CLI Host (`graphify-cli`):** Backs `HostAbi` with `std::fs` and `std::time::Instant`.
-* **Browser Hypervisor (`web/hypervisor.js` + `graphify-wasm`):** Backs `HostAbi` with in-memory file buffers streamed from `window.showDirectoryPicker()` (File System Access API) and persists compiled `graph.bin` snapshots in the Origin Private File System (`navigator.storage.getDirectory()`).
+* **CLI Host (`gfy`):** Backs `HostAbi` with `std::fs` and `std::time::Instant`.
+* **Browser Hypervisor (`web/hypervisor.js` + `gfy-wasm`):** Backs `HostAbi` with in-memory file buffers streamed from `window.showDirectoryPicker()` (File System Access API) and persists compiled `graph.bin` snapshots in the Origin Private File System (`navigator.storage.getDirectory()`).
 
 ---
 
@@ -177,23 +177,23 @@ pub trait HostAbi {
 
 * [ ] Clone `Graphify-Labs/graphify` locally as a read-only oracle reference (`./oracle/graphify`) with Attribution/Notice preserved.
 * [ ] Generate frozen Python oracle snapshots (`manifest.json`, `extractions.json`, `graph.json`, `GRAPH_REPORT.md`, `queries.json`) on 3 reference repositories.
-* [ ] Initialize Cargo workspace (`graphify-core`, `graphify-parse`, `graphify-cli`) compiling cleanly with `#![no_std]` verified on `graphify-core`.
+* [ ] Initialize Cargo workspace (`gfy-core`, `gfy-parse`, `gfy`) compiling cleanly with `#![no_std]` verified on `gfy-core`.
 
 ### Milestone 2: Core Graph Engine & Oracle JSON Parity
 
-* [ ] Implement string interner, `NodeTable`, `EdgeTable`, and CSR adjacency structure in `graphify-core`.
+* [ ] Implement string interner, `NodeTable`, `EdgeTable`, and CSR adjacency structure in `gfy-core`.
 * [ ] Implement `resolve.rs`, `cluster.rs` (seeded Leiden), `analyze.rs`, and `query.rs`.
-* [ ] Add `verify-oracle` subcommand to `graphify-cli` that ingests Python's `extractions.json` and verifies 100% node/edge/query parity against Python's `graph.json`.
+* [ ] Add `verify-oracle` subcommand to `gfy` that ingests Python's `extractions.json` and verifies 100% node/edge/query parity against Python's `graph.json`.
 
 ### Milestone 3: Vertical-Slice `tree-sitter` Extractors
 
-* [ ] Port AST extractors in `graphify-parse` for **Python**, **TypeScript/JavaScript**, **Rust**, and **Markdown**.
+* [ ] Port AST extractors in `gfy-parse` for **Python**, **TypeScript/JavaScript**, **Rust**, and **Markdown**.
 * [ ] Run end-to-end differential tests (`detect` $\rightarrow$ `extract` $\rightarrow$ `build` $\rightarrow$ `cluster` $\rightarrow$ `query`) against the Python oracle without intermediate Python files.
 * [ ] Expand table-driven grammar extractors for remaining languages (Go, C/C++, Java, SQL, etc.).
 
-### Milestone 4: Architectural Inversion (`graphify-wasm` + Zero-Backend SPA)
+### Milestone 4: Architectural Inversion (`gfy-wasm` + Zero-Backend SPA)
 
-* [ ] Compile `graphify-core` + `graphify-parse` to `wasm32-unknown-unknown` (verifying C `tree-sitter` allocator shim).
+* [ ] Compile `gfy-core` + `gfy-parse` to `wasm32-unknown-unknown` (verifying C `tree-sitter` allocator shim).
 * [ ] Build `web/hypervisor.js` + `web/worker.js` with File System Access API ingestion and OPFS `graph.bin` caching.
 * [ ] Build interactive canvas/WebGL2 + bitmap-HUD graph explorer (`web/index.html`) deployable as a single static bundle on GitHub Pages.
 

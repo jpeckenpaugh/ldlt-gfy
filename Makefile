@@ -11,5 +11,5 @@ endif
 .PHONY: bench
 
 bench:
-	cargo build --release -p graphify-cli
+	cargo build --release -p gfy
 	python3 scripts/bench.py $(BENCH_FLAGS)

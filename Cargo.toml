@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/graphify-core",
-    "crates/graphify-parse",
-    "crates/graphify-cli",
-    "crates/graphify-wasm",
+    "crates/gfy-core",
+    "crates/gfy-parse",
+    "crates/gfy",
+    "crates/gfy-wasm",
 ]

@@ -1,0 +1,13 @@
+[package]
+name = "gfy-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Dependency-free no_std knowledge-graph engine with resolution, clustering, queries, and binary/JSON codecs"
+repository = "https://github.com/jpeckenpaugh/ldlt-gfy"
+homepage = "https://github.com/jpeckenpaugh/ldlt-gfy"
+readme = "../../README.md"
+keywords = ["knowledge-graph", "graph", "no-std", "code-analysis", "clustering"]
+categories = ["data-structures", "no-std", "parser-implementations"]
+
+[dependencies]

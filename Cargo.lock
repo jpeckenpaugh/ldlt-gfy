@@ -40,24 +40,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "graphify-cli"
+name = "gfy"
 version = "0.1.0"
 dependencies = [
- "graphify-core",
- "graphify-parse",
+ "gfy-core",
+ "gfy-parse",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "graphify-core"
+name = "gfy-core"
 version = "0.1.0"
 
 [[package]]
-name = "graphify-parse"
+name = "gfy-parse"
 version = "0.1.0"
 dependencies = [
- "graphify-core",
+ "gfy-core",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -94,10 +94,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "graphify-wasm"
+name = "gfy-wasm"
 version = "0.1.0"
 dependencies = [
- "graphify-core",
+ "gfy-core",
 ]
 
 [[package]]

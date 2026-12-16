@@ -533,11 +533,9 @@
       return response.json();
     }).then(function (list) {
       if (!Array.isArray(list)) throw new Error("Invalid snapshot manifest");
-      var valid = list.filter(function (item) {
+      return list.filter(function (item) {
         return item && typeof item.url === "string" && item.url.length > 0;
       });
-      if (valid.length === 0) throw new Error("Snapshot manifest is empty");
-      return valid;
     }).catch(function () {
       return [{ name: "graphify (20,782 nodes)", url: "./snapshots/graphify.bin" }];
     }).then(function (list) {
@@ -546,6 +544,7 @@
         snapshotSelect.value = list[0].url;
         return loadSnapshot(list[0].url, list[0].name || list[0].url);
       }
+      setStatus("Ready. Load a local .bin, open a repo folder, or pass --graph to `gfy demo`.");
       return false;
     });
   }

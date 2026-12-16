@@ -1,0 +1,17 @@
+[package]
+name = "gfy-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "WebAssembly C-ABI bindings and browser ingestion/render helpers for gfy"
+repository = "https://github.com/jpeckenpaugh/ldlt-gfy"
+homepage = "https://github.com/jpeckenpaugh/ldlt-gfy"
+readme = "../../README.md"
+keywords = ["wasm", "webassembly", "knowledge-graph", "graph", "visualization"]
+categories = ["wasm", "graphics"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gfy-core = { version = "0.1.0", path = "../gfy-core" }

@@ -42,18 +42,18 @@ def find_python_graphify() -> list[str]:
 
 
 def find_rust_cli() -> Path:
-    override = os.environ.get("GRAPHIFY_CLI")
+    override = os.environ.get("GFY_CLI") or os.environ.get("GRAPHIFY_CLI")
     if override:
         path = Path(override)
         if not path.is_file():
-            sys.exit(f"error: GRAPHIFY_CLI does not exist: {path}")
+            sys.exit(f"error: GFY_CLI does not exist: {path}")
         return path
 
-    path = ROOT / "target" / "release" / "graphify-cli"
+    path = ROOT / "target" / "release" / "gfy"
     if not path.is_file():
         sys.exit(
             f"error: Rust binary not found at {path}\n"
-            "  Build it with: cargo build --release -p graphify-cli"
+            "  Build it with: cargo build --release -p gfy"
         )
     return path
 

@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphify Explorer</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1017;
+    --panel: #151b26;
+    --panel-border: #253044;
+    --text: #e6edf7;
+    --muted: #8fa1bc;
+    --accent: #4c9aff;
+    --accent-hover: #6baeff;
+    --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  #app {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    grid-template-rows: auto 1fr;
+    width: 100%;
+    height: 100%;
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+  }
+  header h1 {
+    margin: 0 8px 0 0;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+  }
+  button, label.file-btn, select {
+    appearance: none;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    background: #1c2534;
+    color: var(--text);
+    padding: 6px 10px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover, label.file-btn:hover, select:hover { border-color: var(--accent); background: #223048; }
+  button:disabled, select:disabled { opacity: 0.45; cursor: default; }
+  select { min-width: 220px; }
+  select:focus { outline: none; border-color: var(--accent); }
+  input[type="file"] { display: none; }
+  main {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+  }
+  #graph-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+  }
+  #graph-canvas.dragging { cursor: grabbing; }
+  #graph-canvas.hovering { cursor: pointer; }
+  #hover-tooltip {
+    position: absolute;
+    z-index: 10;
+    display: none;
+    pointer-events: none;
+    max-width: 290px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: rgba(16, 22, 32, 0.96);
+    border: 1px solid #354764;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #hover-tooltip .tt-label {
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-word;
+  }
+  #hover-tooltip .tt-path {
+    color: var(--muted);
+    font-size: 11px;
+    word-break: break-all;
+    margin-top: 2px;
+  }
+  #hover-tooltip .tt-meta {
+    color: #b8c7dc;
+    font-size: 11px;
+    margin-top: 4px;
+  }
+  #hud {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    pointer-events: none;
+  }
+  .hud-chip {
+    background: rgba(21, 27, 38, 0.88);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    color: var(--muted);
+  }
+  .hud-chip strong { color: var(--text); font-weight: 600; }
+  #status {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    max-width: calc(100% - 24px);
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: rgba(21, 27, 38, 0.88);
+    border: 1px solid var(--panel-border);
+    color: var(--muted);
+    pointer-events: none;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #status.error { color: var(--danger); border-color: var(--danger); }
+  aside {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--panel);
+    border-left: 1px solid var(--panel-border);
+  }
+  .query-box {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .query-box h2 {
+    margin: 0 0 7px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .query-row { display: flex; gap: 6px; }
+  .control-select {
+    width: 100%;
+    min-width: 0;
+  }
+  .community-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+    max-height: 86px;
+    overflow-y: auto;
+  }
+  .comm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--panel-border);
+    background: #101620;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+    max-width: 100%;
+  }
+  .comm-chip:hover { border-color: var(--accent); color: var(--text); }
+  .comm-chip.active {
+    border-color: var(--accent);
+    background: #1c2c44;
+    color: var(--text);
+  }
+  .comm-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+  }
+  .comm-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 120px;
+  }
+  .path-summary {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 7px;
+    line-height: 1.45;
+  }
+  .path-summary strong { color: var(--text); }
+  .path-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .path-actions button {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+  .hop-card {
+    border: 1px solid var(--panel-border);
+    border-left: 3px solid #38e8ff;
+    border-radius: 6px;
+    background: #101620;
+    padding: 7px 8px;
+    margin-bottom: 6px;
+  }
+  .hop-card .hop-nodes {
+    color: var(--text);
+    font-weight: 600;
+    font-size: 12px;
+    word-break: break-word;
+  }
+  .hop-card .hop-link {
+    color: #7cc4ff;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: rgba(124, 196, 255, 0.4);
+  }
+  .hop-card .hop-link:hover { color: #b5ddff; }
+  #query-input {
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    background: #0f141d;
+    color: var(--text);
+    padding: 6px 8px;
+    font: inherit;
+  }
+  #query-input:focus { outline: none; border-color: var(--accent); }
+  #query-results {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px;
+  }
+  #query-results h3 {
+    margin: 12px 0 6px;
+    font-size: 12px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  #query-results h3:first-child { margin-top: 0; }
+  .node-card {
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    background: #101620;
+    padding: 8px;
+    margin-bottom: 6px;
+    cursor: pointer;
+  }
+  .node-card:hover { border-color: var(--accent); }
+  .node-title { color: var(--text); font-weight: 600; word-break: break-all; }
+  .node-meta { color: var(--muted); font-size: 12px; word-break: break-all; }
+  pre#json-output {
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    background: #0b0f16;
+    color: #b8c7dc;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .empty { color: var(--muted); }
+  @media (max-width: 760px) {
+    #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr 40vh; }
+    aside { border-left: none; border-top: 1px solid var(--panel-border); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Graphify Explorer</h1>
+    <select id="snapshot-select" aria-label="Local snapshots">
+      <option value="./snapshots/graphify.bin">graphify (20,782 nodes)</option>
+    </select>
+    <label class="file-btn" for="file-input">Load local .bin</label>
+    <input id="file-input" type="file" accept=".bin,application/octet-stream">
+    <button id="open-repo-folder" type="button">Open Repo Folder</button>
+    <button id="restore-opfs" type="button">Restore OPFS cache</button>
+    <button id="reset-view" type="button">Reset view</button>
+  </header>
+
+  <main>
+    <canvas id="graph-canvas" aria-label="Knowledge graph canvas"></canvas>
+    <div id="hover-tooltip" role="tooltip" aria-hidden="true"></div>
+    <div id="status">Initializing WASM…</div>
+    <div id="hud">
+      <div class="hud-chip">Nodes: <strong id="metric-nodes">0</strong></div>
+      <div class="hud-chip">Edges: <strong id="metric-edges">0</strong></div>
+      <div class="hud-chip">Communities: <strong id="metric-communities">0</strong></div>
+      <div class="hud-chip">Zoom: <strong id="metric-zoom">1.00x</strong></div>
+    </div>
+  </main>
+
+  <aside>
+    <section class="query-box">
+      <h2>Query</h2>
+      <div class="query-row">
+        <input id="query-input" type="search" placeholder="Search symbols or paths…" autocomplete="off">
+        <button id="query-run" type="button">Run</button>
+      </div>
+    </section>
+    <section class="query-box">
+      <h2>Communities</h2>
+      <select id="community-filter" class="control-select" aria-label="Filter by community">
+        <option value="-1">All communities</option>
+      </select>
+      <div id="community-legend" class="community-legend"></div>
+    </section>
+    <section class="query-box">
+      <h2>Path Finder</h2>
+      <div class="path-summary">
+        Start: <strong id="path-start-label">None</strong><br>
+        Selected: <strong id="path-selected-label">None</strong>
+      </div>
+      <div class="path-actions">
+        <button id="path-set-start" type="button" disabled>Set as Path Start</button>
+        <button id="path-find" type="button" disabled>Find Path to Selected</button>
+        <button id="path-clear" type="button" disabled>Clear</button>
+      </div>
+    </section>
+    <section id="query-results">
+      <p class="empty">Load a graph snapshot to explore it. Queries return JSON and matching nodes.</p>
+    </section>
+  </aside>
+</div>
+
+<script src="./ingest.js"></script>
+<script src="./hypervisor.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("graph-canvas");
+  var ctx = canvas.getContext("2d");
+  var tooltipEl = document.getElementById("hover-tooltip");
+  var statusEl = document.getElementById("status");
+  var snapshotSelect = document.getElementById("snapshot-select");
+  var fileInput = document.getElementById("file-input");
+  var openRepoBtn = document.getElementById("open-repo-folder");
+  var restoreBtn = document.getElementById("restore-opfs");
+  var resetBtn = document.getElementById("reset-view");
+  var queryInput = document.getElementById("query-input");
+  var queryRun = document.getElementById("query-run");
+  var communityFilterSelect = document.getElementById("community-filter");
+  var communityLegendEl = document.getElementById("community-legend");
+  var pathStartLabelEl = document.getElementById("path-start-label");
+  var pathSelectedLabelEl = document.getElementById("path-selected-label");
+  var pathSetStartBtn = document.getElementById("path-set-start");
+  var pathFindBtn = document.getElementById("path-find");
+  var pathClearBtn = document.getElementById("path-clear");
+  var resultsEl = document.getElementById("query-results");
+  var nodesEl = document.getElementById("metric-nodes");
+  var edgesEl = document.getElementById("metric-edges");
+  var communitiesEl = document.getElementById("metric-communities");
+  var zoomEl = document.getElementById("metric-zoom");
+
+  var hypervisor = new GraphifyHypervisor({ wasmUrl: "./graphify_wasm.wasm" });
+  var loaded = false;
+  var dirty = true;
+  var layoutWarmup = 0;
+  var zoom = 1.0;
+  var panX = 0.0;
+  var panY = 0.0;
+  var dragging = false;
+  var moved = false;
+  var downX = 0;
+  var downY = 0;
+  var lastX = 0;
+  var lastY = 0;
+  var imageData = null;
+  var hasGraph = false;
+  var statusText = "";
+  var activeCommunityFilter = -1;
+  var selectedNode = null;
+  var pathStartNode = null;
+  var hasActivePath = false;
+
+  function setStatus(text, isError) {
+    statusText = text;
+    statusEl.textContent = text;
+    statusEl.classList.toggle("error", !!isError);
+  }
+
+  function updateMetrics() {
+    nodesEl.textContent = String(hypervisor.nodeCount());
+    edgesEl.textContent = String(hypervisor.edgeCount());
+    communitiesEl.textContent = String(hypervisor.communityCount());
+    zoomEl.textContent = zoom.toFixed(2) + "x";
+  }
+
+  function resizeCanvas() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var rect = canvas.getBoundingClientRect();
+    var width = Math.max(1, Math.round(rect.width * dpr));
+    var height = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      imageData = null;
+      dirty = true;
+    }
+  }
+
+  function draw() {
+    resizeCanvas();
+    if (!loaded) {
+      ctx.fillStyle = "#0d1017";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    if (layoutWarmup > 0) {
+      hypervisor.stepLayout(Math.min(layoutWarmup, 4));
+      layoutWarmup -= 4;
+      if (layoutWarmup < 0) layoutWarmup = 0;
+      dirty = true;
+    }
+    if (!dirty) return;
+    if (!imageData || imageData.width !== canvas.width || imageData.height !== canvas.height) {
+      imageData = ctx.createImageData(canvas.width, canvas.height);
+    }
+    var ok = hypervisor.renderToImageData(canvas.width, canvas.height, zoom, panX, panY, imageData);
+    if (!ok) return;
+    ctx.putImageData(imageData, 0, 0);
+    dirty = false;
+  }
+
+  function frame() {
+    draw();
+    window.requestAnimationFrame(frame);
+  }
+
+  function onGraphLoaded(byteLength, sourceLabel) {
+    hasGraph = true;
+    loaded = true;
+    zoom = 1.0;
+    panX = 0.0;
+    panY = 0.0;
+    layoutWarmup = 48;
+    dirty = true;
+    activeCommunityFilter = -1;
+    selectedNode = null;
+    pathStartNode = null;
+    hasActivePath = false;
+    hideTooltip();
+    updatePathControls();
+    updateMetrics();
+    setStatus("Loaded " + sourceLabel + " — " + byteLength + " bytes");
+    populateCommunities();
+    populateGodNodes();
+  }
+
+  function loadBytes(bytes, sourceLabel) {
+    var status = hypervisor.loadGraphBin(bytes);
+    if (status !== 0) {
+      setStatus("Failed to load " + sourceLabel + " (error " + status + ")", true);
+      return false;
+    }
+    onGraphLoaded(bytes.length, sourceLabel);
+    return true;
+  }
+
+  function setSnapshotOptions(list) {
+    snapshotSelect.innerHTML = "";
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      var option = document.createElement("option");
+      option.value = item.url;
+      option.textContent = item.name || item.url;
+      snapshotSelect.appendChild(option);
+    }
+  }
+
+  function loadSnapshot(url, label) {
+    setStatus("Loading " + label + "…");
+    return fetch(url).then(function (response) {
+      if (!response.ok) {
+        throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+      }
+      return response.arrayBuffer();
+    }).then(function (buffer) {
+      return loadBytes(new Uint8Array(buffer), label);
+    }).catch(function (err) {
+      setStatus("Could not load " + label + ": " + (err && err.message ? err.message : err), true);
+      return false;
+    });
+  }
+
+  function loadSelectedSnapshot() {
+    var url = snapshotSelect.value;
+    if (!url) return;
+    var option = snapshotSelect.options[snapshotSelect.selectedIndex];
+    var label = option ? option.textContent : url;
+    loadSnapshot(url, label);
+  }
+
+  function initSnapshots() {
+    return fetch("./snapshots/manifest.json").then(function (response) {
+      if (!response.ok) {
+        throw new Error("Failed to fetch snapshot manifest (" + response.status + ")");
+      }
+      return response.json();
+    }).then(function (list) {
+      if (!Array.isArray(list)) throw new Error("Invalid snapshot manifest");
+      return list.filter(function (item) {
+        return item && typeof item.url === "string" && item.url.length > 0;
+      });
+    }).catch(function () {
+      return [{ name: "graphify (20,782 nodes)", url: "./snapshots/graphify.bin" }];
+    }).then(function (list) {
+      setSnapshotOptions(list);
+      if (list.length > 0) {
+        snapshotSelect.value = list[0].url;
+        return loadSnapshot(list[0].url, list[0].name || list[0].url);
+      }
+      setStatus("Ready. Load a local .bin, open a repo folder, or pass --graph to `gfy demo`.");
+      return false;
+    });
+  }
+
+  function storeInOpfs(bytes) {
+    return hypervisor.saveGraphBin(bytes).then(function () {
+      setStatus(statusText + "\nSaved copy to OPFS cache.");
+    }).catch(function (err) {
+      setStatus(statusText + "\nOPFS save unavailable: " + (err && err.message ? err.message : err), false);
+    });
+  }
+
+  function hideTooltip() {
+    tooltipEl.style.display = "none";
+    tooltipEl.setAttribute("aria-hidden", "true");
+    canvas.classList.remove("hovering");
+  }
+
+  function showTooltip(info, clientX, clientY, rect) {
+    var commText = "Community " + info.community +
+      (info.community_name ? " (" + info.community_name + ")" : "");
+    tooltipEl.innerHTML =
+      '<div class="tt-label">' + escapeHtml(info.label || ("Node #" + info.id)) + "</div>" +
+      (info.file_path ? '<div class="tt-path">' + escapeHtml(info.file_path) + "</div>" : "") +
+      '<div class="tt-meta">Degree ' + escapeHtml(info.degree) + " · " + escapeHtml(commText) + "</div>";
+    tooltipEl.style.display = "block";
+    tooltipEl.setAttribute("aria-hidden", "false");
+    canvas.classList.add("hovering");
+
+    var offsetX = clientX - rect.left + 14;
+    var offsetY = clientY - rect.top + 14;
+    var tipW = tooltipEl.offsetWidth || 220;
+    var tipH = tooltipEl.offsetHeight || 64;
+    if (offsetX + tipW > rect.width - 8) {
+      offsetX = Math.max(8, clientX - rect.left - tipW - 14);
+    }
+    if (offsetY + tipH > rect.height - 8) {
+      offsetY = Math.max(8, clientY - rect.top - tipH - 14);
+    }
+    tooltipEl.style.left = Math.round(offsetX) + "px";
+    tooltipEl.style.top = Math.round(offsetY) + "px";
+  }
+
+  function updatePathControls() {
+    pathStartLabelEl.textContent = pathStartNode
+      ? (pathStartNode.label + " (#" + pathStartNode.id + ")")
+      : "None";
+    pathSelectedLabelEl.textContent = selectedNode
+      ? (selectedNode.label + " (#" + selectedNode.id + ")")
+      : "None";
+    pathSetStartBtn.disabled = !loaded || !selectedNode;
+    pathFindBtn.disabled = !loaded || !pathStartNode || !selectedNode;
+    pathClearBtn.disabled = !loaded || (!hasActivePath && !pathStartNode);
+  }
+
+  function applyCommunityFilter(communityId) {
+    if (!loaded) return;
+    var cid = parseInt(communityId, 10);
+    if (!isFinite(cid)) cid = -1;
+    if (hypervisor.setCommunityFilter(cid) !== 0) return;
+    activeCommunityFilter = cid;
+    communityFilterSelect.value = String(cid);
+    var chips = communityLegendEl.querySelectorAll(".comm-chip");
+    for (var i = 0; i < chips.length; i++) {
+      var chipCid = parseInt(chips[i].getAttribute("data-community-id"), 10);
+      chips[i].classList.toggle("active", chipCid === cid);
+    }
+    layoutWarmup = Math.max(layoutWarmup, 20);
+    dirty = true;
+  }
+
+  function populateCommunities() {
+    communityFilterSelect.innerHTML = '<option value="-1">All communities</option>';
+    communityLegendEl.innerHTML = "";
+    var data = hypervisor.communitiesJson(20);
+    if (!data || !Array.isArray(data.communities)) return;
+
+    var allChip = document.createElement("button");
+    allChip.type = "button";
+    allChip.className = "comm-chip active";
+    allChip.setAttribute("data-community-id", "-1");
+    allChip.innerHTML = '<span class="comm-name">All</span>';
+    allChip.addEventListener("click", function () { applyCommunityFilter(-1); });
+    communityLegendEl.appendChild(allChip);
+
+    for (var i = 0; i < data.communities.length; i++) {
+      var comm = data.communities[i];
+      var opt = document.createElement("option");
+      opt.value = String(comm.id);
+      opt.textContent = comm.label + " (" + comm.node_count + ")";
+      communityFilterSelect.appendChild(opt);
+
+      var chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "comm-chip";
+      chip.setAttribute("data-community-id", String(comm.id));
+      chip.title = comm.label + " (" + comm.node_count + " nodes)";
+      chip.innerHTML =
+        '<span class="comm-swatch" style="background:' + escapeHtml(comm.color) + '"></span>' +
+        '<span class="comm-name">' + escapeHtml(comm.label) + "</span>" +
+        "<span>" + escapeHtml(comm.node_count) + "</span>";
+      (function (cid) {
+        chip.addEventListener("click", function () {
+          applyCommunityFilter(activeCommunityFilter === cid ? -1 : cid);
+        });
+      })(comm.id);
+      communityLegendEl.appendChild(chip);
+    }
+    communityFilterSelect.value = "-1";
+  }
+
+  canvas.addEventListener("mousedown", function (ev) {
+    dragging = true;
+    moved = false;
+    downX = ev.clientX;
+    downY = ev.clientY;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    hideTooltip();
+    canvas.classList.add("dragging");
+    ev.preventDefault();
+  });
+
+  canvas.addEventListener("mousemove", function (ev) {
+    if (dragging || !loaded || !hasGraph) return;
+    var rect = canvas.getBoundingClientRect();
+    var scaleX = canvas.width / Math.max(1, rect.width);
+    var scaleY = canvas.height / Math.max(1, rect.height);
+    var px = (ev.clientX - rect.left) * scaleX;
+    var py = (ev.clientY - rect.top) * scaleY;
+    var hovered = hypervisor.hoverNode(px, py, canvas.width, canvas.height, zoom, panX, panY);
+    if (hovered) {
+      showTooltip(hovered, ev.clientX, ev.clientY, rect);
+    } else {
+      hideTooltip();
+    }
+  });
+
+  canvas.addEventListener("mouseleave", hideTooltip);
+
+  window.addEventListener("mousemove", function (ev) {
+    if (!dragging) return;
+    if (!moved && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 4) {
+      moved = true;
+    }
+    var dpr = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+    if (moved) {
+      panX += (ev.clientX - lastX) * dpr;
+      panY += (ev.clientY - lastY) * dpr;
+      dirty = true;
+    }
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+  });
+
+  window.addEventListener("mouseup", function (ev) {
+    if (!dragging) return;
+    dragging = false;
+    canvas.classList.remove("dragging");
+    if (!moved && loaded && hasGraph) {
+      handleCanvasClick(ev);
+    }
+  });
+
+  function handleCanvasClick(ev) {
+    var rect = canvas.getBoundingClientRect();
+    var scaleX = canvas.width / Math.max(1, rect.width);
+    var scaleY = canvas.height / Math.max(1, rect.height);
+    var px = (ev.clientX - rect.left) * scaleX;
+    var py = (ev.clientY - rect.top) * scaleY;
+    var picked = hypervisor.pickNode(px, py, canvas.width, canvas.height, zoom, panX, panY);
+    dirty = true;
+    if (picked >= 0) {
+      showNodeInfo(picked);
+    } else if (hypervisor.selectNode(-1) === 0) {
+      selectedNode = null;
+      updatePathControls();
+      dirty = true;
+    }
+  }
+
+  canvas.addEventListener("wheel", function (ev) {
+    ev.preventDefault();
+    var rect = canvas.getBoundingClientRect();
+    var dpr = canvas.width / Math.max(1, rect.width);
+    var mx = (ev.clientX - rect.left) * dpr;
+    var my = (ev.clientY - rect.top) * dpr;
+    var factor = Math.exp(-ev.deltaY * 0.0015);
+    var nextZoom = Math.min(12, Math.max(0.08, zoom * factor));
+    var cx = canvas.width * 0.5 + panX;
+    var cy = canvas.height * 0.5 + panY;
+    panX = mx - (mx - cx) * (nextZoom / zoom);
+    panY = my - (my - cy) * (nextZoom / zoom);
+    zoom = nextZoom;
+    zoomEl.textContent = zoom.toFixed(2) + "x";
+    dirty = true;
+  }, { passive: false });
+
+  canvas.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+
+  snapshotSelect.addEventListener("change", loadSelectedSnapshot);
+
+  resetBtn.addEventListener("click", function () {
+    zoom = 1.0;
+    panX = 0.0;
+    panY = 0.0;
+    zoomEl.textContent = "1.00x";
+    dirty = true;
+  });
+
+  fileInput.addEventListener("change", function () {
+    var file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    file.arrayBuffer().then(function (buffer) {
+      var bytes = new Uint8Array(buffer);
+      if (loadBytes(bytes, file.name)) {
+        return storeInOpfs(bytes);
+      }
+      return null;
+    }).catch(function (err) {
+      setStatus("Could not read file: " + (err && err.message ? err.message : err), true);
+    }).finally(function () {
+      fileInput.value = "";
+    });
+  });
+
+  openRepoBtn.addEventListener("click", function () {
+    if (typeof window.showDirectoryPicker !== "function") {
+      setStatus("Directory picker is not supported in this browser.", true);
+      return;
+    }
+    if (typeof GraphifyIngest === "undefined") {
+      setStatus("GraphifyIngest helper failed to load.", true);
+      return;
+    }
+    openRepoBtn.disabled = true;
+    window.showDirectoryPicker().then(function (dirHandle) {
+      var repoName = (dirHandle && dirHandle.name) ? dirHandle.name : "repository";
+      setStatus("Scanning " + repoName + "…");
+      return GraphifyIngest.walkDirectoryHandle(dirHandle, {
+        onProgress: function (info) {
+          if (info.filesFound === 1 || info.filesFound % 50 === 0) {
+            setStatus("Scanning " + repoName + "… " + info.filesFound + " files");
+          }
+        }
+      }).then(function (files) {
+        setStatus("Ingesting " + files.length + " files from " + repoName + "…");
+        var bundle = GraphifyIngest.packFileBundle(files);
+        var graphBin = hypervisor.ingestBundle(bundle);
+        onGraphLoaded(graphBin.length, repoName + " (" + files.length + " files)");
+        return storeInOpfs(graphBin);
+      });
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      setStatus("Could not ingest folder: " + (err && err.message ? err.message : err), true);
+    }).finally(function () {
+      openRepoBtn.disabled = false;
+    });
+  });
+
+  restoreBtn.addEventListener("click", function () {
+    setStatus("Checking OPFS cache…");
+    hypervisor.loadGraphBinFromOpfs().then(function (bytes) {
+      if (!bytes) {
+        setStatus("No graph.bin found in OPFS cache.", true);
+        return;
+      }
+      loadBytes(bytes, "OPFS graph.bin");
+    }).catch(function (err) {
+      setStatus("OPFS restore unavailable: " + (err && err.message ? err.message : err), true);
+    });
+  });
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function bindNodeCards() {
+    var cards = resultsEl.querySelectorAll(".node-card");
+    for (var i = 0; i < cards.length; i++) {
+      (function (card) {
+        card.addEventListener("click", function () {
+          var id = parseInt(card.getAttribute("data-node-id"), 10);
+          if (!isFinite(id)) return;
+          if (hypervisor.selectNode(id) === 0) {
+            dirty = true;
+          }
+          showNodeInfo(id);
+        });
+      })(cards[i]);
+    }
+  }
+
+  function populateGodNodes() {
+    var result = hypervisor.godNodesJson(10);
+    if (!result || !result.nodes) {
+      resultsEl.innerHTML = '<p class="empty">God nodes unavailable.</p>';
+      return;
+    }
+    var html = "<h3>God nodes (top " + result.nodes.length + ")</h3>";
+    if (result.nodes.length === 0) {
+      html += '<p class="empty">No nodes in this graph.</p>';
+    }
+    for (var i = 0; i < result.nodes.length; i++) {
+      var node = result.nodes[i];
+      html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
+      html += '<div class="node-title">' + escapeHtml(node.label || node.key) + "</div>";
+      html += '<div class="node-meta">' + escapeHtml(node.kind) +
+        " · degree " + escapeHtml(node.degree) +
+        " (in " + escapeHtml(node.degree_in) + ", out " + escapeHtml(node.degree_out) + ")" +
+        " · community " + escapeHtml(node.community) +
+        (node.community_name ? " (" + escapeHtml(node.community_name) + ")" : "") + "</div>";
+      html += "</div>";
+    }
+    resultsEl.innerHTML = html;
+    bindNodeCards();
+  }
+
+  function showNodeInfo(nodeId) {
+    var info = hypervisor.nodeJson(nodeId);
+    if (!info || !info.node) {
+      resultsEl.innerHTML = '<p class="empty">No info for node #' + escapeHtml(nodeId) + ".</p>";
+      return;
+    }
+    var node = info.node;
+    selectedNode = { id: node.id, label: node.label || node.key || ("Node #" + node.id) };
+    updatePathControls();
+    var html = "<h3>Selected node</h3>";
+    html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
+    html += '<div class="node-title">' + escapeHtml(node.label || node.key) + "</div>";
+    html += '<div class="node-meta">' + escapeHtml(node.kind) + " · " +
+      escapeHtml(node.file_path) + ":" + escapeHtml(node.line_start) +
+      " · community " + escapeHtml(node.community) +
+      (node.community_name ? " (" + escapeHtml(node.community_name) + ")" : "") +
+      " · degree " + escapeHtml(node.degree) +
+      " (in " + escapeHtml(node.degree_in) + ", out " + escapeHtml(node.degree_out) + ")</div>";
+    html += "</div>";
+    var connections = node.connections || [];
+    html += "<h3>Connections (" + connections.length + ")</h3>";
+    if (connections.length === 0) {
+      html += '<p class="empty">No connections.</p>';
+    }
+    for (var i = 0; i < connections.length; i++) {
+      var conn = connections[i];
+      html += '<div class="node-meta">' + escapeHtml(conn.direction) + " · " +
+        escapeHtml(conn.relation) + " · " +
+        escapeHtml(conn.neighbor_label || conn.neighbor_key) + " · " +
+        escapeHtml(conn.provenance) + "</div>";
+    }
+    html += "<h3>Node info JSON</h3><pre id=\"json-output\">" +
+      escapeHtml(JSON.stringify(info, null, 2)) + "</pre>";
+    resultsEl.innerHTML = html;
+    bindNodeCards();
+  }
+
+  function showPathResult(result) {
+    if (!result) {
+      resultsEl.innerHTML = '<p class="empty">Path lookup failed.</p>';
+      return;
+    }
+    if (!result.found) {
+      hasActivePath = false;
+      updatePathControls();
+      resultsEl.innerHTML =
+        "<h3>Shortest path</h3>" +
+        '<p class="empty">No path found between node #' + escapeHtml(result.src) +
+        " and node #" + escapeHtml(result.dst) + ".</p>";
+      return;
+    }
+    hasActivePath = true;
+    updatePathControls();
+    var hops = result.path || [];
+    var html = "<h3>Shortest path (" + escapeHtml(result.hops) + " hop" +
+      (result.hops === 1 ? "" : "s") + ")</h3>";
+    html += '<div class="node-meta" style="margin-bottom:8px">' +
+      "Cost " + escapeHtml(Number(result.cost || 0).toFixed(2)) +
+      (result.weakest_provenance ? " · weakest " + escapeHtml(result.weakest_provenance) : "") +
+      "</div>";
+    if (hops.length === 0) {
+      html += '<p class="empty">Source and destination are the same node.</p>';
+    }
+    for (var i = 0; i < hops.length; i++) {
+      var hop = hops[i];
+      html += '<div class="hop-card">';
+      html += '<div class="hop-nodes">' + (i + 1) + ". " +
+        '<span class="hop-link" data-node-id="' + escapeHtml(hop.from) + '">' +
+        escapeHtml(hop.from_label || ("#" + hop.from)) + "</span>" +
+        " → " +
+        '<span class="hop-link" data-node-id="' + escapeHtml(hop.to) + '">' +
+        escapeHtml(hop.to_label || ("#" + hop.to)) + "</span>" +
+        "</div>";
+      html += '<div class="node-meta">' + escapeHtml(hop.relation) +
+        " · " + escapeHtml(hop.provenance) +
+        " · weight " + escapeHtml(hop.weight) + "</div>";
+      html += "</div>";
+    }
+    resultsEl.innerHTML = html;
+    var links = resultsEl.querySelectorAll(".hop-link");
+    for (var j = 0; j < links.length; j++) {
+      (function (el) {
+        el.addEventListener("click", function () {
+          var id = parseInt(el.getAttribute("data-node-id"), 10);
+          if (!isFinite(id)) return;
+          if (hypervisor.selectNode(id) === 0) {
+            dirty = true;
+          }
+          showNodeInfo(id);
+        });
+      })(links[j]);
+    }
+  }
+
+  function showQueryResult(result) {
+    if (!result || !result.nodes) {
+      resultsEl.innerHTML = '<p class="empty">No result (load a graph first).</p>';
+      return;
+    }
+    var html = "";
+    html += "<h3>Nodes (" + result.nodes.length + ")</h3>";
+    if (result.nodes.length === 0) {
+      html += '<p class="empty">No matching nodes.</p>';
+    }
+    for (var i = 0; i < result.nodes.length; i++) {
+      var node = result.nodes[i];
+      html += '<div class="node-card" data-node-id="' + escapeHtml(node.id) + '">';
+      html += '<div class="node-title">' + escapeHtml(node.label || node.key) + '</div>';
+      html += '<div class="node-meta">' + escapeHtml(node.kind) + " · " + escapeHtml(node.file_path) +
+        ":" + escapeHtml(node.line_start) + " · community " + escapeHtml(node.community) +
+        (node.community_name ? " (" + escapeHtml(node.community_name) + ")" : "") +
+        " · score " + escapeHtml(node.score) + "</div>";
+      html += "</div>";
+    }
+    html += "<h3>JSON</h3><pre id=\"json-output\">" +
+      escapeHtml(JSON.stringify(result, null, 2)) + "</pre>";
+    resultsEl.innerHTML = html;
+    bindNodeCards();
+  }
+
+  function runQuery() {
+    if (!loaded) {
+      setStatus("Load a graph.bin snapshot first.", true);
+      return;
+    }
+    var term = queryInput.value.trim();
+    if (!term) {
+      resultsEl.innerHTML = '<p class="empty">Enter a search term.</p>';
+      return;
+    }
+    var result = hypervisor.queryJson(term, 2, 256);
+    if (!result) {
+      resultsEl.innerHTML = '<p class="empty">Query failed.</p>';
+      return;
+    }
+    showQueryResult(result);
+  }
+
+  communityFilterSelect.addEventListener("change", function () {
+    applyCommunityFilter(communityFilterSelect.value);
+  });
+
+  pathSetStartBtn.addEventListener("click", function () {
+    if (!selectedNode) return;
+    pathStartNode = { id: selectedNode.id, label: selectedNode.label };
+    updatePathControls();
+  });
+
+  pathFindBtn.addEventListener("click", function () {
+    if (!loaded || !pathStartNode || !selectedNode) return;
+    var result = hypervisor.pathJson(pathStartNode.id, selectedNode.id);
+    dirty = true;
+    showPathResult(result);
+  });
+
+  pathClearBtn.addEventListener("click", function () {
+    if (!loaded) return;
+    hypervisor.clearPath();
+    hasActivePath = false;
+    pathStartNode = null;
+    updatePathControls();
+    dirty = true;
+    if (selectedNode) {
+      showNodeInfo(selectedNode.id);
+    } else {
+      populateGodNodes();
+    }
+  });
+
+  queryRun.addEventListener("click", runQuery);
+  queryInput.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      runQuery();
+    }
+  });
+
+  window.addEventListener("resize", function () { dirty = true; });
+
+  hypervisor.init().then(function () {
+    setStatus("WASM ready. Loading snapshot…");
+    updateMetrics();
+    window.requestAnimationFrame(frame);
+    return initSnapshots();
+  }).catch(function (err) {
+    setStatus("WASM init failed: " + (err && err.message ? err.message : err), true);
+  });
+})();
+</script>
+</body>
+</html>
