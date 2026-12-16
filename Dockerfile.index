@@ -19,12 +19,12 @@ COPY crates ./crates
 
 # The Alpine Rust toolchain targets *-unknown-linux-musl; force a fully static binary.
 ENV RUSTFLAGS="-C target-feature=+crt-static"
-RUN cargo build --release --locked -p gfy --bin gfy \
-    && strip target/release/gfy
+RUN cargo build --release --locked --target x86_64-unknown-linux-musl -p gfy --bin gfy \
+    && strip target/x86_64-unknown-linux-musl/release/gfy
 
 FROM scratch
 
-COPY --from=builder /src/target/release/gfy /usr/local/bin/gfy
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/gfy /usr/local/bin/gfy
 
 WORKDIR /work
 ENTRYPOINT ["gfy"]
