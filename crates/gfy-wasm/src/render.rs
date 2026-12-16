@@ -110,9 +110,8 @@ impl ActiveSubset {
             }
             selected_neighbors.sort_unstable();
             selected_neighbors.dedup();
-            selected_neighbors.sort_unstable_by(|&a, &b| {
-                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
-            });
+            selected_neighbors
+                .sort_unstable_by(|&a, &b| degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b)));
             for neighbor in selected_neighbors {
                 if nodes.len() >= MAX_RENDER_NODES {
                     break;
@@ -129,9 +128,7 @@ impl ActiveSubset {
             let mut rest: Vec<usize> = (0..node_count)
                 .filter(|&idx| allowed[idx] && !chosen[idx])
                 .collect();
-            rest.sort_unstable_by(|&a, &b| {
-                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
-            });
+            rest.sort_unstable_by(|&a, &b| degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b)));
             for idx in rest {
                 if nodes.len() >= MAX_RENDER_NODES {
                     break;
@@ -164,8 +161,7 @@ impl ActiveSubset {
                     continue;
                 }
                 let is_path = path_edge_set.contains(&edge.id.0);
-                let touches_selected =
-                    selected_idx.map_or(false, |sel| u == sel || v == sel);
+                let touches_selected = selected_idx.map_or(false, |sel| u == sel || v == sel);
                 let bucket = if is_path {
                     0
                 } else if touches_selected {
@@ -264,9 +260,7 @@ impl Layout {
                 }
             }
             let mut order: Vec<usize> = (0..node_count).collect();
-            order.sort_unstable_by(|&a, &b| {
-                degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b))
-            });
+            order.sort_unstable_by(|&a, &b| degrees[b].cmp(&degrees[a]).then_with(|| a.cmp(&b)));
             order.truncate(MAX_RENDER_NODES);
             order.sort_unstable();
             order
@@ -538,7 +532,17 @@ impl Renderer {
         selected: Option<NodeId>,
     ) -> &[u8] {
         self.render_active_with_path(
-            graph, layout, active, width, height, zoom, pan_x, pan_y, selected, &[], &[],
+            graph,
+            layout,
+            active,
+            width,
+            height,
+            zoom,
+            pan_x,
+            pan_y,
+            selected,
+            &[],
+            &[],
         )
     }
 
@@ -797,9 +801,8 @@ pub fn pick_node(
     if !px.is_finite() || !py.is_finite() {
         return None;
     }
-    let Projection { nodes, points } = project_active(
-        graph, layout, active, width, height, zoom, pan_x, pan_y,
-    );
+    let Projection { nodes, points } =
+        project_active(graph, layout, active, width, height, zoom, pan_x, pan_y);
     let mut best: Option<(f32, NodeId)> = None;
     for (local, &idx) in nodes.iter().enumerate() {
         let Some(node) = graph.nodes.as_slice().get(idx) else {
@@ -1065,7 +1068,8 @@ mod tests {
         let mut layout = Layout::new(g.nodes.len());
         layout.step(g.edges.as_slice(), 10);
         let active = ActiveSubset::compute(&g, None);
-        let Projection { nodes, points } = project_active(&g, &layout, &active, 96, 72, 1.0, 0.0, 0.0);
+        let Projection { nodes, points } =
+            project_active(&g, &layout, &active, 96, 72, 1.0, 0.0, 0.0);
         assert_eq!(nodes.len(), 3);
         for (local, &_idx) in nodes.iter().enumerate() {
             let p = points[local];
@@ -1082,16 +1086,7 @@ mod tests {
         let zoomed_x = 48.0 + (p[0] - 48.0) * 1.5 + 12.0;
         let zoomed_y = 36.0 + (p[1] - 36.0) * 1.5 + 8.0;
         let zoomed = pick_node(
-            &g,
-            &layout,
-            &active,
-            zoomed_x,
-            zoomed_y,
-            96,
-            72,
-            1.5,
-            12.0,
-            8.0,
+            &g, &layout, &active, zoomed_x, zoomed_y, 96, 72, 1.5, 12.0, 8.0,
         );
         assert!(zoomed.is_some());
     }
@@ -1186,6 +1181,9 @@ mod tests {
                 &[EdgeId(0), EdgeId(1)],
             )
             .to_vec();
-        assert_ne!(plain, with_path, "path highlight must change rendered pixels");
+        assert_ne!(
+            plain, with_path,
+            "path highlight must change rendered pixels"
+        );
     }
 }

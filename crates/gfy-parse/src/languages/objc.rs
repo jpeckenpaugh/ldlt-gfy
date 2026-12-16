@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall,
 };
 
 /// Extractor for Objective-C and Objective-C++ source files.
@@ -123,7 +123,8 @@ impl ObjCContext<'_, '_> {
                         );
                     }
                     register_symbol(&mut self.symbols, name, &id);
-                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    self.def_ids
+                        .insert((node.start_byte(), node.end_byte()), id.clone());
                     let mut cursor = node.walk();
                     for child in node.children(&mut cursor) {
                         self.collect_defs(child, &id);
@@ -139,7 +140,9 @@ impl ObjCContext<'_, '_> {
                     match child.kind() {
                         "+" => prefix = '+',
                         "-" => prefix = '-',
-                        "identifier" => names.push(node_text(child, self.source).trim().to_string()),
+                        "identifier" => {
+                            names.push(node_text(child, self.source).trim().to_string())
+                        }
                         _ => {}
                     }
                 }
@@ -147,7 +150,8 @@ impl ObjCContext<'_, '_> {
                 if !method_name.is_empty() {
                     let loc = node_location(node);
                     let id = make_id(&[parent_id, &method_name]);
-                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    self.def_ids
+                        .insert((node.start_byte(), node.end_byte()), id.clone());
                     if self.used_ids.insert(id.clone()) {
                         let label = format!("{prefix}{method_name}");
                         add_contained_node(
@@ -167,7 +171,8 @@ impl ObjCContext<'_, '_> {
                 if let Some(name) = first_identifier(node, self.source) {
                     let loc = node_location(node);
                     let id = make_id(&[parent_id, &name]);
-                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    self.def_ids
+                        .insert((node.start_byte(), node.end_byte()), id.clone());
                     if self.used_ids.insert(id.clone()) {
                         add_contained_node(
                             self.batch,

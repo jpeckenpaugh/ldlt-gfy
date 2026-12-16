@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall,
 };
 
 /// Extractor for Verilog and SystemVerilog files.
@@ -154,7 +154,8 @@ impl VerilogContext<'_, '_> {
                     &loc,
                 );
                 register_symbol(&mut self.symbols, &name, &id);
-                self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                self.def_ids
+                    .insert((node.start_byte(), node.end_byte()), id.clone());
                 let mut cursor = node.walk();
                 for child in node.children(&mut cursor) {
                     self.collect_defs_in(child, &id, children_in_class);

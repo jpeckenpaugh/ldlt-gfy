@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
-use super::{add_contained_node, basename, code_node, file_stem_id, make_id, node_location, node_text};
+use super::{
+    add_contained_node, basename, code_node, file_stem_id, make_id, node_location, node_text,
+};
 
 /// Extractor for YAML files.
 pub struct YamlExtractor;

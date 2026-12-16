@@ -1102,7 +1102,11 @@ fn extract_pure_rust(source_file: &str, source: &str) -> ExtractionBatch {
                     declared = true;
                 }
             }
-            LangKind::Markdown | LangKind::Json | LangKind::Yaml | LangKind::Html | LangKind::Css => {}
+            LangKind::Markdown
+            | LangKind::Json
+            | LangKind::Yaml
+            | LangKind::Html
+            | LangKind::Css => {}
         }
 
         if !declared {
@@ -1215,7 +1219,13 @@ fn extract_markdown(
                             .with_origin("ast")
                             .with_type("section"),
                     );
-                    batch.push_edge(code_edge(file_id, id.clone(), "contains", source_file, &loc));
+                    batch.push_edge(code_edge(
+                        file_id,
+                        id.clone(),
+                        "contains",
+                        source_file,
+                        &loc,
+                    ));
                     current_owner = id;
                 }
             }
@@ -1440,6 +1450,9 @@ mod tests {
         let bin = ingest_repo_files(&files).expect("ingestion should succeed");
         let graph = codec::decode(&bin).expect("output should be valid graph.bin");
         assert!(graph.nodes.len() >= 5, "expected file + symbol nodes");
-        assert!(graph.edges.len() >= 3, "expected contains/call/import edges");
+        assert!(
+            graph.edges.len() >= 3,
+            "expected contains/call/import edges"
+        );
     }
 }

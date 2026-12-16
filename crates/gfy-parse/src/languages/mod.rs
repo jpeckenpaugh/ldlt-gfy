@@ -723,10 +723,7 @@ pub mod fallback {
                 let mut start = i;
                 while start > 0 {
                     let prev = bytes[start - 1];
-                    if prev.is_ascii_alphanumeric()
-                        || prev == b'_'
-                        || prev == b'.'
-                        || prev == b':'
+                    if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'.' || prev == b':'
                     {
                         start -= 1;
                     } else {
@@ -735,7 +732,10 @@ pub mod fallback {
                 }
                 let raw = line[start..i].trim_matches(|c| c == '.' || c == ':');
                 let seg = last_segment(raw);
-                if !seg.is_empty() && !is_call_keyword(&seg) && seg.chars().next().is_some_and(is_ident_start) {
+                if !seg.is_empty()
+                    && !is_call_keyword(&seg)
+                    && seg.chars().next().is_some_and(is_ident_start)
+                {
                     pending.push(PendingCall {
                         caller: caller.to_string(),
                         callee: raw.to_string(),
@@ -863,7 +863,9 @@ pub mod fallback {
                             register_symbol(&mut symbols, name, &id);
                             if let Some(base_start) = rest.find('(') {
                                 if let Some(base_end) = rest[base_start + 1..].find(')') {
-                                    for base in rest[base_start + 1..base_start + 1 + base_end].split(',') {
+                                    for base in
+                                        rest[base_start + 1..base_start + 1 + base_end].split(',')
+                                    {
                                         let base = base.trim();
                                         if let Some(bname) = take_ident(base) {
                                             edges.push(PendingEdge {
@@ -901,7 +903,9 @@ pub mod fallback {
                     }
                 }
                 FallbackKind::TsJs => {
-                    if trimmed.starts_with("import ") || trimmed.starts_with("export ") && trimmed.contains(" from ") {
+                    if trimmed.starts_with("import ")
+                        || trimmed.starts_with("export ") && trimmed.contains(" from ")
+                    {
                         if let Some(spec) = extract_quoted(trimmed) {
                             let target = if spec.starts_with('.') {
                                 resolve_relative(source_file, spec)
@@ -964,7 +968,13 @@ pub mod fallback {
                             let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                             add_contained_node(
                                 &mut batch,
-                                code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                code_node(
+                                    id.clone(),
+                                    format!("{name}()"),
+                                    source_file,
+                                    &loc,
+                                    "function",
+                                ),
                                 &file_id,
                                 "contains",
                                 source_file,
@@ -979,12 +989,22 @@ pub mod fallback {
                         .or_else(|| stripped.strip_prefix("let "))
                         .or_else(|| stripped.strip_prefix("var "))
                     {
-                        if trimmed.contains("=>") || trimmed.contains("function(") || trimmed.contains("function (") {
+                        if trimmed.contains("=>")
+                            || trimmed.contains("function(")
+                            || trimmed.contains("function (")
+                        {
                             if let Some(name) = take_ident(rest) {
-                                let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
+                                let id =
+                                    fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                                 add_contained_node(
                                     &mut batch,
-                                    code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                    code_node(
+                                        id.clone(),
+                                        format!("{name}()"),
+                                        source_file,
+                                        &loc,
+                                        "function",
+                                    ),
                                     &file_id,
                                     "contains",
                                     source_file,
@@ -1040,7 +1060,13 @@ pub mod fallback {
                             let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                             add_contained_node(
                                 &mut batch,
-                                code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                code_node(
+                                    id.clone(),
+                                    format!("{name}()"),
+                                    source_file,
+                                    &loc,
+                                    "function",
+                                ),
                                 &file_id,
                                 "contains",
                                 source_file,
@@ -1053,7 +1079,9 @@ pub mod fallback {
                     }
                 }
                 FallbackKind::Go => {
-                    if trimmed.starts_with("import ") || (trimmed.starts_with('"') && trimmed.ends_with('"')) {
+                    if trimmed.starts_with("import ")
+                        || (trimmed.starts_with('"') && trimmed.ends_with('"'))
+                    {
                         if let Some(spec) = extract_quoted(trimmed) {
                             batch.push_edge(import_edge(
                                 file_id.clone(),
@@ -1082,7 +1110,9 @@ pub mod fallback {
                         }
                     } else if let Some(rest) = trimmed.strip_prefix("func ") {
                         let after_recv = if rest.starts_with('(') {
-                            rest.find(')').map(|p| rest[p + 1..].trim_start()).unwrap_or(rest)
+                            rest.find(')')
+                                .map(|p| rest[p + 1..].trim_start())
+                                .unwrap_or(rest)
                         } else {
                             rest
                         };
@@ -1090,7 +1120,13 @@ pub mod fallback {
                             let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                             add_contained_node(
                                 &mut batch,
-                                code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                code_node(
+                                    id.clone(),
+                                    format!("{name}()"),
+                                    source_file,
+                                    &loc,
+                                    "function",
+                                ),
                                 &file_id,
                                 "contains",
                                 source_file,
@@ -1104,7 +1140,9 @@ pub mod fallback {
                 }
                 FallbackKind::CCpp => {
                     if let Some(rest) = trimmed.strip_prefix("#include") {
-                        let inc = rest.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
+                        let inc = rest
+                            .trim()
+                            .trim_matches(|c| c == '"' || c == '<' || c == '>');
                         if !inc.is_empty() {
                             let target = if rest.trim().starts_with('"') {
                                 resolve_relative(source_file, inc)
@@ -1145,7 +1183,13 @@ pub mod fallback {
                         let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                         add_contained_node(
                             &mut batch,
-                            code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                            code_node(
+                                id.clone(),
+                                format!("{name}()"),
+                                source_file,
+                                &loc,
+                                "function",
+                            ),
                             &file_id,
                             "contains",
                             source_file,
@@ -1173,7 +1217,10 @@ pub mod fallback {
                             continue;
                         }
                     }
-                    if let Some(name) = detect_type_decl(trimmed, &["class ", "interface ", "enum ", "struct ", "record "]) {
+                    if let Some(name) = detect_type_decl(
+                        trimmed,
+                        &["class ", "interface ", "enum ", "struct ", "record "],
+                    ) {
                         let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                         add_contained_node(
                             &mut batch,
@@ -1190,7 +1237,13 @@ pub mod fallback {
                         let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                         add_contained_node(
                             &mut batch,
-                            code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                            code_node(
+                                id.clone(),
+                                format!("{name}()"),
+                                source_file,
+                                &loc,
+                                "function",
+                            ),
                             &file_id,
                             "contains",
                             source_file,
@@ -1243,7 +1296,13 @@ pub mod fallback {
                             let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                             add_contained_node(
                                 &mut batch,
-                                code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                code_node(
+                                    id.clone(),
+                                    format!("{name}()"),
+                                    source_file,
+                                    &loc,
+                                    "function",
+                                ),
                                 &file_id,
                                 "contains",
                                 source_file,
@@ -1269,7 +1328,9 @@ pub mod fallback {
                         }
                         continue;
                     }
-                    if let Some(name) = detect_type_decl(trimmed, &["class ", "interface ", "trait "]) {
+                    if let Some(name) =
+                        detect_type_decl(trimmed, &["class ", "interface ", "trait "])
+                    {
                         let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                         add_contained_node(
                             &mut batch,
@@ -1287,7 +1348,13 @@ pub mod fallback {
                             let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                             add_contained_node(
                                 &mut batch,
-                                code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                                code_node(
+                                    id.clone(),
+                                    format!("{name}()"),
+                                    source_file,
+                                    &loc,
+                                    "function",
+                                ),
                                 &file_id,
                                 "contains",
                                 source_file,
@@ -1332,7 +1399,13 @@ pub mod fallback {
                         let id = fresh_id(&mut used_ids, make_id(&[&file_id, name]), line_no);
                         add_contained_node(
                             &mut batch,
-                            code_node(id.clone(), format!("{name}()"), source_file, &loc, "function"),
+                            code_node(
+                                id.clone(),
+                                format!("{name}()"),
+                                source_file,
+                                &loc,
+                                "function",
+                            ),
                             &file_id,
                             "contains",
                             source_file,
@@ -1343,7 +1416,10 @@ pub mod fallback {
                         declared = true;
                     }
                 }
-                FallbackKind::Json | FallbackKind::Yaml | FallbackKind::Html | FallbackKind::Css => {}
+                FallbackKind::Json
+                | FallbackKind::Yaml
+                | FallbackKind::Html
+                | FallbackKind::Css => {}
             }
 
             if !declared {

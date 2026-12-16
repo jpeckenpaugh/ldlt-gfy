@@ -30,7 +30,10 @@ impl super::Extractor for RExtractor {
 /// Extract function assignments, `library`/`require` imports, and calls from R.
 pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     let mut parser = Parser::new();
-    if parser.set_language(&tree_sitter_r::LANGUAGE.into()).is_err() {
+    if parser
+        .set_language(&tree_sitter_r::LANGUAGE.into())
+        .is_err()
+    {
         return ExtractionBatch::new();
     }
     let Some(tree) = parser.parse(source, None) else {
@@ -110,7 +113,8 @@ impl RContext<'_, '_> {
                             &loc,
                         );
                         register_symbol(&mut self.symbols, name, &id);
-                        self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                        self.def_ids
+                            .insert((node.start_byte(), node.end_byte()), id.clone());
                         let mut cursor = rhs.walk();
                         for child in rhs.children(&mut cursor) {
                             self.collect_defs(child, &id);

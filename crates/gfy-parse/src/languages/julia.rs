@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall,
 };
 
 /// Extractor for Julia source files.
@@ -138,7 +138,8 @@ impl JuliaContext<'_, '_> {
                     &loc,
                 );
                 register_symbol(&mut self.symbols, &name, &id);
-                self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                self.def_ids
+                    .insert((node.start_byte(), node.end_byte()), id.clone());
                 let mut cursor = node.walk();
                 for child in node.children(&mut cursor) {
                     self.collect_defs(child, &id);
@@ -181,14 +182,20 @@ impl JuliaContext<'_, '_> {
                 };
                 let mut cursor = node.walk();
                 for child in node.children(&mut cursor) {
-                    if matches!(child.kind(), "identifier" | "scoped_identifier" | "import_path") {
+                    if matches!(
+                        child.kind(),
+                        "identifier" | "scoped_identifier" | "import_path"
+                    ) {
                         if let Some(name) = import_name(child) {
                             targets.push(name);
                         }
                     } else if child.kind() == "selected_import" {
                         let mut inner = child.walk();
                         for sub in child.children(&mut inner) {
-                            if matches!(sub.kind(), "identifier" | "scoped_identifier" | "import_path") {
+                            if matches!(
+                                sub.kind(),
+                                "identifier" | "scoped_identifier" | "import_path"
+                            ) {
                                 if let Some(name) = import_name(sub) {
                                     targets.push(name);
                                 }

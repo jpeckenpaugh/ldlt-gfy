@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall, PendingEdge,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall, PendingEdge,
 };
 
 /// Extractor for Scala source files.
@@ -114,13 +114,7 @@ impl ScalaContext<'_, '_> {
                         };
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id.clone(),
-                                name,
-                                self.source_file,
-                                &loc,
-                                node_type,
-                            ),
+                            code_node(id.clone(), name, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -169,13 +163,7 @@ impl ScalaContext<'_, '_> {
                         };
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id.clone(),
-                                label,
-                                self.source_file,
-                                &loc,
-                                node_type,
-                            ),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -211,7 +199,8 @@ impl ScalaContext<'_, '_> {
                     .trim()
                     .trim_start_matches("import")
                     .trim();
-                let target = last_segment(raw.split('{').next().unwrap_or(raw).trim_end_matches('.'));
+                let target =
+                    last_segment(raw.split('{').next().unwrap_or(raw).trim_end_matches('.'));
                 if !target.is_empty() {
                     let line = node.start_position().row + 1;
                     self.batch.push_edge(import_edge(

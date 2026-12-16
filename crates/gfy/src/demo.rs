@@ -121,7 +121,9 @@ fn resolve_response<'a>(target: &str, graph: Option<&'a DemoGraph>) -> Response<
         "/snapshots/manifest.json" => Response {
             status: "200 OK",
             content_type: "application/json; charset=utf-8",
-            body: graph.map(|g| g.manifest.as_slice()).unwrap_or(EMPTY_MANIFEST),
+            body: graph
+                .map(|g| g.manifest.as_slice())
+                .unwrap_or(EMPTY_MANIFEST),
         },
         "/snapshots/graphify.bin" => match graph {
             Some(g) => Response {
@@ -240,8 +242,8 @@ pub(crate) fn cmd_demo(rest: &[String]) -> Result<(), String> {
         None => None,
     };
     let bind_addr = format!("{}:{}", args.host, args.port);
-    let listener = TcpListener::bind(&bind_addr)
-        .map_err(|e| format!("failed to bind {bind_addr}: {e}"))?;
+    let listener =
+        TcpListener::bind(&bind_addr).map_err(|e| format!("failed to bind {bind_addr}: {e}"))?;
     let addr = listener
         .local_addr()
         .map_err(|e| format!("failed to read listener address: {e}"))?;
@@ -295,8 +297,8 @@ mod tests {
         assert_eq!(defaults.open, cfg.demo_open_browser);
         assert!(defaults.graph.is_none());
 
-        let custom = parse_demo_args(&strings(&["--host", "0.0.0.0", "--port", "3000"]))
-            .expect("parse");
+        let custom =
+            parse_demo_args(&strings(&["--host", "0.0.0.0", "--port", "3000"])).expect("parse");
         assert_eq!(custom.host, "0.0.0.0");
         assert_eq!(custom.port, 3000);
 
@@ -327,8 +329,14 @@ mod tests {
             resolve_response("/snapshots/graphify.bin", None).status,
             "404 Not Found"
         );
-        assert_eq!(resolve_response("/../Cargo.toml", None).status, "404 Not Found");
-        assert_eq!(resolve_response("/missing.js", None).status, "404 Not Found");
+        assert_eq!(
+            resolve_response("/../Cargo.toml", None).status,
+            "404 Not Found"
+        );
+        assert_eq!(
+            resolve_response("/missing.js", None).status,
+            "404 Not Found"
+        );
     }
 
     #[test]

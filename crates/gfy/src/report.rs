@@ -84,10 +84,7 @@ pub fn generate_report(repo_name: &str, graph: &GraphArena) -> String {
     // Top God Nodes
     // -----------------------------------------------------------------------
     let god_nodes = analyze::god_nodes(graph, TOP_GOD_NODES);
-    let _ = writeln!(
-        out,
-        "## Top God Nodes (Most Connected Core Abstractions)\n"
-    );
+    let _ = writeln!(out, "## Top God Nodes (Most Connected Core Abstractions)\n");
     if god_nodes.is_empty() {
         let _ = writeln!(out, "_No nodes in graph._\n");
     } else {
@@ -143,11 +140,7 @@ pub fn generate_report(repo_name: &str, graph: &GraphArena) -> String {
     } else {
         let _ = writeln!(out, "| Rank | Community | Label | Nodes | Top Hub |");
         let _ = writeln!(out, "| ---: | ---: | --- | ---: | --- |");
-        for (idx, (cid, members)) in ranked_communities
-            .iter()
-            .take(TOP_COMMUNITIES)
-            .enumerate()
-        {
+        for (idx, (cid, members)) in ranked_communities.iter().take(TOP_COMMUNITIES).enumerate() {
             let top_hub = members
                 .iter()
                 .filter_map(|&nid| graph.node(nid))
@@ -263,10 +256,38 @@ mod tests {
 
     fn make_sample_graph() -> GraphArena {
         let mut g = GraphArena::new();
-        let a = g.add_node("src/a.rs::alpha", "alpha", NodeKind::Function, "src/a.rs", 1, 10);
-        let b = g.add_node("src/a.rs::beta", "beta", NodeKind::Function, "src/a.rs", 12, 20);
-        let c = g.add_node("src/b.rs::gamma", "gamma", NodeKind::Class, "src/b.rs", 1, 30);
-        let d = g.add_node("src/b.rs::delta", "delta", NodeKind::Method, "src/b.rs", 5, 15);
+        let a = g.add_node(
+            "src/a.rs::alpha",
+            "alpha",
+            NodeKind::Function,
+            "src/a.rs",
+            1,
+            10,
+        );
+        let b = g.add_node(
+            "src/a.rs::beta",
+            "beta",
+            NodeKind::Function,
+            "src/a.rs",
+            12,
+            20,
+        );
+        let c = g.add_node(
+            "src/b.rs::gamma",
+            "gamma",
+            NodeKind::Class,
+            "src/b.rs",
+            1,
+            30,
+        );
+        let d = g.add_node(
+            "src/b.rs::delta",
+            "delta",
+            NodeKind::Method,
+            "src/b.rs",
+            5,
+            15,
+        );
 
         g.add_edge(a, b, EdgeKind::Calls, Provenance::Extracted, 1.0);
         g.add_edge(b, a, EdgeKind::Calls, Provenance::Extracted, 1.0);
@@ -277,8 +298,10 @@ mod tests {
         g.nodes.as_mut_slice()[1].community = CommunityId(0);
         g.nodes.as_mut_slice()[2].community = CommunityId(1);
         g.nodes.as_mut_slice()[3].community = CommunityId(1);
-        g.community_labels.insert(CommunityId(0), "core-alpha".into());
-        g.community_labels.insert(CommunityId(1), "core-beta".into());
+        g.community_labels
+            .insert(CommunityId(0), "core-alpha".into());
+        g.community_labels
+            .insert(CommunityId(1), "core-beta".into());
         g.rebuild_csr();
         g
     }
@@ -326,7 +349,8 @@ mod tests {
             let path = format!("src/f{i}.rs");
             let nid = g.add_node(&key, &label, NodeKind::Function, &path, 1, 2);
             g.nodes.as_mut_slice()[nid.index()].community = CommunityId(i);
-            g.community_labels.insert(CommunityId(i), format!("comm-{i}"));
+            g.community_labels
+                .insert(CommunityId(i), format!("comm-{i}"));
         }
         g.rebuild_csr();
 

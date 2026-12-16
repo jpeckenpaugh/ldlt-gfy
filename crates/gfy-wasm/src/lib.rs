@@ -1077,16 +1077,22 @@ mod tests {
                 }
             }
         }
-        assert!((0..3).contains(&picked), "expected a node hit, got {picked}");
-        assert_eq!(
-            graph_pick_node(-100.0, -100.0, 64, 48, 1.0, 0.0, 0.0),
-            -1
+        assert!(
+            (0..3).contains(&picked),
+            "expected a node hit, got {picked}"
         );
+        assert_eq!(graph_pick_node(-100.0, -100.0, 64, 48, 1.0, 0.0, 0.0), -1);
 
         let packed = graph_god_nodes_json(2);
         assert_ne!(packed, 0);
-        assert_eq!((packed & 0xFFFF_FFFF) as usize, god_nodes_json_string(&g, 2).len());
-        assert_eq!(graph_node_json(0) & 0xFFFF_FFFF, node_json_string(&g, NodeId(0)).unwrap().len() as u64);
+        assert_eq!(
+            (packed & 0xFFFF_FFFF) as usize,
+            god_nodes_json_string(&g, 2).len()
+        );
+        assert_eq!(
+            graph_node_json(0) & 0xFFFF_FFFF,
+            node_json_string(&g, NodeId(0)).unwrap().len() as u64
+        );
         assert_eq!(graph_node_json(-1), 0);
     }
 
@@ -1115,7 +1121,9 @@ mod tests {
         // Communities JSON
         let comms = communities_json_string(&g, 10);
         assert!(comms.contains("\"total\":2"));
-        assert!(comms.contains("\"id\":0,\"label\":\"core\",\"node_count\":2,\"color\":\"#4c9aff\""));
+        assert!(
+            comms.contains("\"id\":0,\"label\":\"core\",\"node_count\":2,\"color\":\"#4c9aff\"")
+        );
         assert!(comms.contains("\"id\":1,\"label\":\"io\",\"node_count\":1,\"color\":\"#ff6b6b\""));
         let packed_comms = graph_communities_json(10);
         assert_ne!(packed_comms, 0);
@@ -1144,7 +1152,9 @@ mod tests {
         assert_eq!(with_state(|s| s.path_edges.len()), 2);
 
         assert_eq!(graph_clear_path(), 0);
-        assert!(with_state(|s| s.path_nodes.is_empty() && s.path_edges.is_empty()));
+        assert!(with_state(
+            |s| s.path_nodes.is_empty() && s.path_edges.is_empty()
+        ));
         assert_eq!(graph_path_json(0, 99), 0);
 
         // Hover node JSON and non-mutating selection behavior

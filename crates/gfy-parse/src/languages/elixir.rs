@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall,
 };
 
 /// Extractor for Elixir source files.
@@ -101,9 +101,7 @@ impl ElixirContext<'_, '_> {
     fn first_arg_text(&self, node: Node<'_>) -> Option<String> {
         let args = node.child_by_field_name("arguments").or_else(|| {
             let mut cursor = node.walk();
-            let found = node
-                .children(&mut cursor)
-                .find(|c| c.kind() == "arguments");
+            let found = node.children(&mut cursor).find(|c| c.kind() == "arguments");
             found
         })?;
         let mut cursor = args.walk();
@@ -132,13 +130,7 @@ impl ElixirContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id.clone(),
-                                &name,
-                                self.source_file,
-                                &loc,
-                                "class",
-                            ),
+                            code_node(id.clone(), &name, self.source_file, &loc, "class"),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -162,13 +154,7 @@ impl ElixirContext<'_, '_> {
                         let label = format!("{name}()");
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id.clone(),
-                                label,
-                                self.source_file,
-                                &loc,
-                                node_type,
-                            ),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -210,7 +196,10 @@ impl ElixirContext<'_, '_> {
                             line,
                         ));
                     }
-                } else if !matches!(target, "defmodule" | "def" | "defp" | "defmacro" | "defmacrop") {
+                } else if !matches!(
+                    target,
+                    "defmodule" | "def" | "defp" | "defmacro" | "defmacrop"
+                ) {
                     let callee = last_segment(target);
                     if !callee.is_empty() {
                         self.calls.push(PendingCall {

@@ -89,10 +89,9 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     let file_id = make_id(&[source_file]);
     let no_location = source_file.ends_with(".json")
         && (source_file.contains("/sections/") || source_file.contains("/templates/"));
-    let mut file_node =
-        RawNode::new(file_id.clone(), basename(source_file), "code", source_file)
-            .with_origin("ast")
-            .with_type("file");
+    let mut file_node = RawNode::new(file_id.clone(), basename(source_file), "code", source_file)
+        .with_origin("ast")
+        .with_type("file");
     if !no_location {
         file_node = file_node.with_source_location("L1");
     }
@@ -165,11 +164,7 @@ fn is_config_json(source_file: &str, object_node: Node<'_>, source: &str) -> boo
     CONFIG_KEYS.iter().any(|key| root_keys.contains(*key))
 }
 
-fn fresh_json_id(
-    base: String,
-    line: usize,
-    used_ids: &mut BTreeSet<String>,
-) -> Option<String> {
+fn fresh_json_id(base: String, line: usize, used_ids: &mut BTreeSet<String>) -> Option<String> {
     if base.is_empty() {
         return None;
     }

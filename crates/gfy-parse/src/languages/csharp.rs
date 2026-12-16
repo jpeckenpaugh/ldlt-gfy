@@ -257,11 +257,7 @@ impl CSharpContext<'_, '_> {
                 .trim_start_matches("static")
                 .trim_end_matches(';')
                 .trim();
-            let target = raw
-                .split('=')
-                .next_back()
-                .unwrap_or(raw)
-                .trim();
+            let target = raw.split('=').next_back().unwrap_or(raw).trim();
             if !target.is_empty() {
                 let target_id = make_id(&[target]);
                 if !target_id.is_empty() {

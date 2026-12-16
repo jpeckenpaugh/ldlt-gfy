@@ -1417,7 +1417,13 @@ mod tests {
         batch.push_node(
             RawNode::new("http_response_json", "json", "code", "http.py").with_type("method"),
         );
-        batch.push_edge(RawEdge::new("app", "json", "imports", "EXTRACTED", "app.py"));
+        batch.push_edge(RawEdge::new(
+            "app",
+            "json",
+            "imports",
+            "EXTRACTED",
+            "app.py",
+        ));
         batch.push_edge(RawEdge::new(
             "app_run",
             "json",
@@ -1537,11 +1543,7 @@ mod tests {
             "app.py",
         ));
         batch.push_edge(RawEdge::new(
-            "py_fn",
-            "go_fn",
-            "calls",
-            "INFERRED",
-            "app.py",
+            "py_fn", "go_fn", "calls", "INFERRED", "app.py",
         ));
 
         let mut graph = GraphArena::new();

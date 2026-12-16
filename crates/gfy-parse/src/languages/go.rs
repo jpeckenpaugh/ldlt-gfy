@@ -146,13 +146,7 @@ impl GoContext<'_, '_> {
                             .insert((node.start_byte(), node.end_byte()), id.clone());
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id,
-                                format!("{name}()"),
-                                self.source_file,
-                                &loc,
-                                "function",
-                            ),
+                            code_node(id, format!("{name}()"), self.source_file, &loc, "function"),
                             parent_id,
                             "contains",
                             self.source_file,
@@ -169,28 +163,21 @@ impl GoContext<'_, '_> {
                         let line = node.start_position().row + 1;
                         let loc = node_location(node);
                         let recv_type = self.receiver_type(node);
-                        let (container_id, relation, qualified_name) =
-                            if let Some(ref recv) = recv_type {
-                                if let Some(ids) = self.symbols.get(recv) {
-                                    if ids.len() == 1 {
-                                        (ids[0].clone(), "has_method", format!("{recv}.{name}"))
-                                    } else {
-                                        (
-                                            parent_id.to_string(),
-                                            "contains",
-                                            format!("{recv}.{name}"),
-                                        )
-                                    }
+                        let (container_id, relation, qualified_name) = if let Some(ref recv) =
+                            recv_type
+                        {
+                            if let Some(ids) = self.symbols.get(recv) {
+                                if ids.len() == 1 {
+                                    (ids[0].clone(), "has_method", format!("{recv}.{name}"))
                                 } else {
-                                    (
-                                        parent_id.to_string(),
-                                        "contains",
-                                        format!("{recv}.{name}"),
-                                    )
+                                    (parent_id.to_string(), "contains", format!("{recv}.{name}"))
                                 }
                             } else {
-                                (parent_id.to_string(), "contains", name.to_string())
-                            };
+                                (parent_id.to_string(), "contains", format!("{recv}.{name}"))
+                            }
+                        } else {
+                            (parent_id.to_string(), "contains", name.to_string())
+                        };
                         let base = if let Some(ref recv) = recv_type {
                             make_id(&[&self.file_id, recv, name])
                         } else {
@@ -230,9 +217,9 @@ impl GoContext<'_, '_> {
             }
             let name_node = elem.child_by_field_name("name").or_else(|| {
                 let mut c = elem.walk();
-                let found =
-                    elem.named_children(&mut c)
-                        .find(|n| matches!(n.kind(), "field_identifier" | "identifier"));
+                let found = elem
+                    .named_children(&mut c)
+                    .find(|n| matches!(n.kind(), "field_identifier" | "identifier"));
                 found
             });
             let Some(name_node) = name_node else { continue };
@@ -387,9 +374,15 @@ func helper() {
             node_by_label("Greeter").node_type.as_deref(),
             Some("interface")
         );
-        assert_eq!(node_by_label("Greeter").source_location.as_deref(), Some("L8-L10"));
+        assert_eq!(
+            node_by_label("Greeter").source_location.as_deref(),
+            Some("L8-L10")
+        );
         assert_eq!(node_by_label("Server").node_type.as_deref(), Some("struct"));
-        assert_eq!(node_by_label(".Start()").node_type.as_deref(), Some("method"));
+        assert_eq!(
+            node_by_label(".Start()").node_type.as_deref(),
+            Some("method")
+        );
         assert_eq!(
             node_by_label("helper()").node_type.as_deref(),
             Some("function")
@@ -402,9 +395,10 @@ func helper() {
         assert!(batch.edges.iter().any(|e| {
             e.source == *server_id && e.target == *start_id && e.relation == "has_method"
         }));
-        assert!(batch.edges.iter().any(|e| {
-            e.source == *start_id && e.target == *helper_id && e.relation == "calls"
-        }));
+        assert!(batch
+            .edges
+            .iter()
+            .any(|e| { e.source == *start_id && e.target == *helper_id && e.relation == "calls" }));
         assert!(batch.edges.iter().any(|e| {
             e.source == *start_id && e.target == "fmt.Println" && e.relation == "calls"
         }));

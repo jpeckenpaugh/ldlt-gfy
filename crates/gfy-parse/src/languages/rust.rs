@@ -274,7 +274,13 @@ impl RustContext<'_, '_> {
                     "type_item" => "type",
                     _ => "const",
                 };
-                let raw = code_node(id.clone(), label, self.source_file, location.clone(), node_type);
+                let raw = code_node(
+                    id.clone(),
+                    label,
+                    self.source_file,
+                    location.clone(),
+                    node_type,
+                );
                 add_contained_node(
                     self.batch,
                     raw,

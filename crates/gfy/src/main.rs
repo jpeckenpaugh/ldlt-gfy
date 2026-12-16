@@ -111,6 +111,27 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("fetch-github") => match github::cmd_fetch_github(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("fetch-github failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("verify") => match github::cmd_verify(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("verify failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("traverse") => match github::cmd_traverse(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("traverse failed: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some("demo") => match demo::cmd_demo(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -619,17 +640,19 @@ fn extract_files_parallel_with_threads(
     thread::scope(|scope| -> Result<(), String> {
         let mut handles = Vec::with_capacity(worker_count);
         for chunk in files.chunks(chunk_size) {
-            handles.push(scope.spawn(move || -> Result<Vec<(String, String, ExtractionBatch)>, String> {
-                let mut local = Vec::with_capacity(chunk.len());
-                for (rel_path, path) in chunk {
-                    let source = fs::read_to_string(path)
-                        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-                    let hash = hash_content(source.as_bytes());
-                    let extracted = gfy_parse::extract_file(rel_path, &source);
-                    local.push((rel_path.clone(), hash, extracted));
-                }
-                Ok(local)
-            }));
+            handles.push(scope.spawn(
+                move || -> Result<Vec<(String, String, ExtractionBatch)>, String> {
+                    let mut local = Vec::with_capacity(chunk.len());
+                    for (rel_path, path) in chunk {
+                        let source = fs::read_to_string(path)
+                            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+                        let hash = hash_content(source.as_bytes());
+                        let extracted = gfy_parse::extract_file(rel_path, &source);
+                        local.push((rel_path.clone(), hash, extracted));
+                    }
+                    Ok(local)
+                },
+            ));
         }
 
         for handle in handles {
@@ -862,9 +885,8 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
 
         let cache_bytes = fs::read(&cache_path)
             .map_err(|e| format!("failed to read {}: {e}", cache_path.display()))?;
-        let cache_dto: BTreeMap<String, ExtractionBatchDto> =
-            serde_json::from_slice(&cache_bytes)
-                .map_err(|e| format!("failed to parse {}: {e}", cache_path.display()))?;
+        let cache_dto: BTreeMap<String, ExtractionBatchDto> = serde_json::from_slice(&cache_bytes)
+            .map_err(|e| format!("failed to parse {}: {e}", cache_path.display()))?;
         let cache = cache_dto
             .into_iter()
             .map(|(k, v)| (k, ExtractionBatch::from(v)))
@@ -920,13 +942,7 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
     let repo_name = repo_display_name(repo_dir);
-    let outputs = write_outputs(
-        out_dir,
-        &repo_name,
-        &arena,
-        &new_manifest,
-        &new_cache,
-    )?;
+    let outputs = write_outputs(out_dir, &repo_name, &arena, &new_manifest, &new_cache)?;
 
     let elapsed = started.elapsed();
     println!("Graphify update complete");
@@ -1194,6 +1210,9 @@ fn usage_text() -> &'static str {
             gfy merge <repo1>=<graph1.bin> [<repo2>=<graph2.bin> ...] --out <out_dir>\n\
             gfy build-github <owner/repo|url> [ref] [--ref|--branch|--tag|--release|--commit <value>] [--out <out_dir>]\n\
             gfy github-refs <owner/repo|url> [--kind branches|tags|releases|commits|all] [--limit N] [--json]\n\
+            gfy fetch-github <owner/repo|url> [--release <tag|latest>] [--out <dir>] [--fallback]\n\
+            gfy verify <owner/repo|url> --commit <sha> --graph <pulled.bin>\n\
+            gfy traverse <owner/repo|url> [--depth N] [--out <out_dir>]\n\
             gfy demo [--host ADDR] [--port N] [--graph <graph.bin>] [--no-open]\n\
             gfy query <graph.bin> <term> [--depth N] [--budget N]\n\
             gfy path <graph.bin> <src> <dst>\n\
@@ -1300,10 +1319,9 @@ fn cmd_merge(args: MergeArgs) -> Result<(), String> {
 }
 
 fn load_graph(graph_path: &str) -> Result<GraphArena, String> {
-    let bytes = fs::read(graph_path)
-        .map_err(|err| format!("failed to read '{graph_path}': {err}"))?;
-    codec::decode(&bytes)
-        .map_err(|err| format!("failed to decode '{graph_path}': {err:?}"))
+    let bytes =
+        fs::read(graph_path).map_err(|err| format!("failed to read '{graph_path}': {err}"))?;
+    codec::decode(&bytes).map_err(|err| format!("failed to decode '{graph_path}': {err:?}"))
 }
 
 fn parse_query_args(rest: &[String]) -> Result<(&str, &str, usize, usize), String> {
@@ -1428,8 +1446,7 @@ fn cmd_path(graph_path: &str, src: &str, dst: &str) -> Result<(), String> {
 
 fn cmd_explain(graph_path: &str, node: &str) -> Result<(), String> {
     let graph = load_graph(graph_path)?;
-    let res = query::explain(&graph, node)
-        .ok_or_else(|| format!("node not found: {node}"))?;
+    let res = query::explain(&graph, node).ok_or_else(|| format!("node not found: {node}"))?;
     println!("{res}");
     Ok(())
 }
@@ -1437,8 +1454,7 @@ fn cmd_explain(graph_path: &str, node: &str) -> Result<(), String> {
 fn cmd_export(graph_path: &str, out_path: &str) -> Result<(), String> {
     let graph = load_graph(graph_path)?;
     let json = codec::emit_graph_json(&graph);
-    fs::write(out_path, json)
-        .map_err(|err| format!("failed to write '{out_path}': {err}"))?;
+    fs::write(out_path, json).map_err(|err| format!("failed to write '{out_path}': {err}"))?;
     println!(
         "exported {} nodes, {} edges to {out_path}",
         graph.nodes.len(),
@@ -1542,21 +1558,9 @@ mod tests {
         let out = tmp.join("out");
         fs::create_dir_all(repo.join("src")).expect("create repo dir");
 
-        fs::write(
-            repo.join("src/a.py"),
-            "def alpha():\n    return 1\n",
-        )
-        .expect("write a.py");
-        fs::write(
-            repo.join("src/b.py"),
-            "def beta():\n    return 2\n",
-        )
-        .expect("write b.py");
-        fs::write(
-            repo.join("src/c.py"),
-            "def gamma():\n    return 3\n",
-        )
-        .expect("write c.py");
+        fs::write(repo.join("src/a.py"), "def alpha():\n    return 1\n").expect("write a.py");
+        fs::write(repo.join("src/b.py"), "def beta():\n    return 2\n").expect("write b.py");
+        fs::write(repo.join("src/c.py"), "def gamma():\n    return 3\n").expect("write c.py");
 
         let repo_str = repo.to_str().unwrap();
         let out_str = out.to_str().unwrap();
@@ -1575,7 +1579,8 @@ mod tests {
         assert!(initial_report.contains("## Community Breakdown"));
         assert!(initial_report.contains("## Surprising / Cross-Community Bridge Edges"));
 
-        let initial_graph = load_graph(out.join("graph.bin").to_str().unwrap()).expect("load graph");
+        let initial_graph =
+            load_graph(out.join("graph.bin").to_str().unwrap()).expect("load graph");
         let initial_labels: BTreeSet<String> = initial_graph
             .nodes
             .iter()
@@ -1598,7 +1603,8 @@ mod tests {
         assert_eq!(stats.reparsed_files, 1);
         assert_eq!(stats.removed_files, 0);
 
-        let updated_graph = load_graph(out.join("graph.bin").to_str().unwrap()).expect("load updated graph");
+        let updated_graph =
+            load_graph(out.join("graph.bin").to_str().unwrap()).expect("load updated graph");
         let updated_labels: BTreeSet<String> = updated_graph
             .nodes
             .iter()
@@ -1617,7 +1623,8 @@ mod tests {
         assert_eq!(stats_rm.reparsed_files, 0);
         assert_eq!(stats_rm.removed_files, 1);
 
-        let cache_text = fs::read_to_string(out.join("extractions-cache.json")).expect("read cache");
+        let cache_text =
+            fs::read_to_string(out.join("extractions-cache.json")).expect("read cache");
         let cache_map: BTreeMap<String, ExtractionBatchDto> =
             serde_json::from_str(&cache_text).expect("parse cache");
         assert!(!cache_map.contains_key("src/c.py"));
@@ -1742,10 +1749,7 @@ mod tests {
         let parsed = parse_merge_args(&args).expect("valid merge args");
         assert_eq!(
             parsed.inputs,
-            vec![
-                ("a".into(), "a.bin".into()),
-                ("b".into(), "b.bin".into())
-            ]
+            vec![("a".into(), "a.bin".into()), ("b".into(), "b.bin".into())]
         );
         assert_eq!(parsed.out_dir, "out");
 

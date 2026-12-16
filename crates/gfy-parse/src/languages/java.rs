@@ -413,12 +413,14 @@ public class HelloService extends BaseService implements Greeter {
         assert!(batch.edges.iter().any(|e| {
             e.source == *hello_id && e.target == *greet_id && e.relation == "has_method"
         }));
-        assert!(batch.edges.iter().any(|e| {
-            e.source == *greet_id && e.target == *init_id && e.relation == "calls"
-        }));
-        assert!(batch.edges.iter().any(|e| {
-            e.source == *greet_id && e.target == *helper_id && e.relation == "calls"
-        }));
+        assert!(batch
+            .edges
+            .iter()
+            .any(|e| { e.source == *greet_id && e.target == *init_id && e.relation == "calls" }));
+        assert!(batch
+            .edges
+            .iter()
+            .any(|e| { e.source == *greet_id && e.target == *helper_id && e.relation == "calls" }));
         assert!(batch
             .edges
             .iter()

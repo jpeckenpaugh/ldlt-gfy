@@ -117,7 +117,8 @@ impl SolidityContext<'_, '_> {
                         &loc,
                     );
                     register_symbol(&mut self.symbols, name, &id);
-                    self.def_ids.insert((node.start_byte(), node.end_byte()), id.clone());
+                    self.def_ids
+                        .insert((node.start_byte(), node.end_byte()), id.clone());
                     let mut cursor = node.walk();
                     for child in node.children(&mut cursor) {
                         self.collect_defs(child, &id);
@@ -162,7 +163,10 @@ impl SolidityContext<'_, '_> {
                 }
             }
             "call_expression" => {
-                if let Some(func_node) = node.child_by_field_name("function").or_else(|| node.child(0)) {
+                if let Some(func_node) = node
+                    .child_by_field_name("function")
+                    .or_else(|| node.child(0))
+                {
                     let callee = node_text(func_node, self.source).trim();
                     if !callee.is_empty() {
                         self.calls.push(PendingCall {

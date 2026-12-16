@@ -107,7 +107,8 @@ impl ErlangContext<'_, '_> {
                     &loc,
                 );
                 register_symbol(&mut self.symbols, &name, &id);
-                self.def_ids.insert((node.start_byte(), node.end_byte()), id);
+                self.def_ids
+                    .insert((node.start_byte(), node.end_byte()), id);
                 return;
             }
         }

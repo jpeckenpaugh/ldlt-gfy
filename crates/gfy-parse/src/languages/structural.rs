@@ -206,18 +206,115 @@ fn extract_structural(kind: StructuralKind, source_file: &str, source: &str) -> 
         let loc = format!("L{line_no}");
 
         match kind {
-            StructuralKind::Kotlin => parse_kotlin(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch, &mut kotlin_state),
-            StructuralKind::Dart => parse_dart(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::PowerShell => parse_powershell(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Pascal => parse_pascal(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Cobol => parse_cobol(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::VbNet => parse_vbnet(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::CommonLisp => parse_commonlisp(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Apex => parse_apex(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Robot => parse_robot(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Dm => parse_dm(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Templates => parse_templates(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
-            StructuralKind::Sln => parse_sln(line, &file_id, source_file, &loc, line_no, &mut used_ids, &mut batch),
+            StructuralKind::Kotlin => parse_kotlin(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+                &mut kotlin_state,
+            ),
+            StructuralKind::Dart => parse_dart(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::PowerShell => parse_powershell(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Pascal => parse_pascal(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Cobol => parse_cobol(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::VbNet => parse_vbnet(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::CommonLisp => parse_commonlisp(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Apex => parse_apex(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Robot => parse_robot(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Dm => parse_dm(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Templates => parse_templates(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
+            StructuralKind::Sln => parse_sln(
+                line,
+                &file_id,
+                source_file,
+                &loc,
+                line_no,
+                &mut used_ids,
+                &mut batch,
+            ),
         }
     }
 
@@ -290,7 +387,10 @@ impl KotlinState {
     }
 
     fn in_enum(&self) -> bool {
-        self.scopes.last().map(|scope| scope.is_enum).unwrap_or(false)
+        self.scopes
+            .last()
+            .map(|scope| scope.is_enum)
+            .unwrap_or(false)
     }
 }
 
@@ -312,7 +412,13 @@ fn parse_kotlin(
     let in_enum = state.in_enum();
 
     if let Some(target) = ident_after(line, "import") {
-        batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
+        batch.push_edge(import_edge(
+            file_id,
+            target,
+            "imports",
+            source_file,
+            line_no,
+        ));
     } else {
         let stripped = strip_modifiers(
             line,
@@ -338,7 +444,16 @@ fn parse_kotlin(
             }
         }
         if let Some((name, kw)) = declared_type {
-            push_symbol(name, "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name,
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
             if line.contains('{') {
                 opened_scope = Some(kw == "enum class");
             }
@@ -360,9 +475,7 @@ fn parse_kotlin(
             );
         } else if in_enum {
             let candidate = line.trim_end_matches(|c| c == ',' || c == ';').trim();
-            if !candidate.is_empty()
-                && candidate.chars().all(|c| c.is_alphanumeric() || c == '_')
-            {
+            if !candidate.is_empty() && candidate.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 push_symbol(
                     candidate,
                     "constant",
@@ -420,23 +533,51 @@ fn parse_dart(
     }
     if line.starts_with("import ") {
         if let Some(target) = first_quoted(line) {
-            batch.push_edge(import_edge(file_id, &target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                &target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
         return;
     }
     let stripped = strip_modifiers(line, &["abstract", "base", "final", "sealed"]);
     for kw in ["class", "mixin", "enum", "extension"] {
         if let Some(name) = ident_after(stripped, kw) {
-            push_symbol(name, "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name,
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
             return;
         }
     }
     if let Some(paren) = line.find('(') {
         let prefix = line[..paren].trim();
-        if !prefix.starts_with("if") && !prefix.starts_with("for") && !prefix.starts_with("while") && !prefix.starts_with("return") {
+        if !prefix.starts_with("if")
+            && !prefix.starts_with("for")
+            && !prefix.starts_with("while")
+            && !prefix.starts_with("return")
+        {
             if let Some(name) = prefix.split_whitespace().last() {
                 if name.chars().all(|c| c.is_alphanumeric() || c == '_') && !name.is_empty() {
-                    push_symbol(name, "function", file_id, source_file, loc, line_no, used_ids, batch);
+                    push_symbol(
+                        name,
+                        "function",
+                        file_id,
+                        source_file,
+                        loc,
+                        line_no,
+                        used_ids,
+                        batch,
+                    );
                 }
             }
         }
@@ -458,19 +599,43 @@ fn parse_powershell(
     let lower = line.to_ascii_lowercase();
     if lower.starts_with("import-module ") {
         if let Some(target) = line.split_whitespace().nth(1) {
-            batch.push_edge(import_edge(file_id, target.trim_matches(|c| c == '"' || c == '\''), "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                target.trim_matches(|c| c == '"' || c == '\''),
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
         return;
     }
     if lower.starts_with("function ") || lower.starts_with("filter ") {
         if let Some(name) = line.split_whitespace().nth(1) {
             let clean = name.trim_end_matches(|c| c == '{' || c == '(');
-            push_symbol(clean, "function", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                clean,
+                "function",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     } else if lower.starts_with("class ") {
         if let Some(name) = line.split_whitespace().nth(1) {
             let clean = name.trim_end_matches('{');
-            push_symbol(clean, "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                clean,
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     }
 }
@@ -492,19 +657,43 @@ fn parse_pascal(
         for part in line[5..].trim_end_matches(';').split(',') {
             let target = part.trim();
             if !target.is_empty() {
-                batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
+                batch.push_edge(import_edge(
+                    file_id,
+                    target,
+                    "imports",
+                    source_file,
+                    line_no,
+                ));
             }
         }
         return;
     }
     if lower.starts_with("unit ") || lower.starts_with("program ") {
         if let Some(name) = line.split_whitespace().nth(1) {
-            push_symbol(name.trim_end_matches(';'), "module", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name.trim_end_matches(';'),
+                "module",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     } else if lower.starts_with("procedure ") || lower.starts_with("function ") {
         if let Some(name) = line.split_whitespace().nth(1) {
             let clean = name.split('(').next().unwrap_or(name).trim_end_matches(';');
-            push_symbol(clean, "function", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                clean,
+                "function",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     }
 }
@@ -524,13 +713,37 @@ fn parse_cobol(
     let upper = line.to_ascii_uppercase();
     if upper.starts_with("PROGRAM-ID.") {
         let name = line[11..].trim().trim_end_matches('.');
-        push_symbol(name, "module", file_id, source_file, loc, line_no, used_ids, batch);
+        push_symbol(
+            name,
+            "module",
+            file_id,
+            source_file,
+            loc,
+            line_no,
+            used_ids,
+            batch,
+        );
     } else if upper.ends_with(" DIVISION.") || upper.ends_with(" SECTION.") {
         let name = line.trim_end_matches('.');
-        push_symbol(name, "section", file_id, source_file, loc, line_no, used_ids, batch);
+        push_symbol(
+            name,
+            "section",
+            file_id,
+            source_file,
+            loc,
+            line_no,
+            used_ids,
+            batch,
+        );
     } else if upper.starts_with("COPY ") {
         if let Some(target) = line.split_whitespace().nth(1) {
-            batch.push_edge(import_edge(file_id, target.trim_end_matches('.'), "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                target.trim_end_matches('.'),
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
     }
 }
@@ -550,20 +763,55 @@ fn parse_vbnet(
     let lower = line.to_ascii_lowercase();
     if lower.starts_with("imports ") {
         if let Some(target) = line.split_whitespace().nth(1) {
-            batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
         return;
     }
-    let stripped = strip_modifiers_ci(line, &["public", "private", "protected", "friend", "shared", "overridable", "overrides"]);
+    let stripped = strip_modifiers_ci(
+        line,
+        &[
+            "public",
+            "private",
+            "protected",
+            "friend",
+            "shared",
+            "overridable",
+            "overrides",
+        ],
+    );
     let sl = stripped.to_ascii_lowercase();
     if sl.starts_with("class ") || sl.starts_with("module ") || sl.starts_with("interface ") {
         if let Some(name) = stripped.split_whitespace().nth(1) {
-            push_symbol(name, "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name,
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     } else if sl.starts_with("sub ") || sl.starts_with("function ") {
         if let Some(name) = stripped.split_whitespace().nth(1) {
             let clean = name.split('(').next().unwrap_or(name);
-            push_symbol(clean, "function", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                clean,
+                "function",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     }
 }
@@ -584,18 +832,45 @@ fn parse_commonlisp(
     for kw in ["(defun ", "(defmacro ", "(defgeneric ", "(defmethod "] {
         if lower.starts_with(kw) {
             if let Some(name) = line[kw.len()..].split_whitespace().next() {
-                push_symbol(name.trim_end_matches(')'), "function", file_id, source_file, loc, line_no, used_ids, batch);
+                push_symbol(
+                    name.trim_end_matches(')'),
+                    "function",
+                    file_id,
+                    source_file,
+                    loc,
+                    line_no,
+                    used_ids,
+                    batch,
+                );
             }
             return;
         }
     }
     if lower.starts_with("(defclass ") || lower.starts_with("(defstruct ") {
         if let Some(name) = line[10..].split_whitespace().next() {
-            push_symbol(name.trim_end_matches(')'), "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name.trim_end_matches(')'),
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     } else if lower.starts_with("(defpackage ") {
         if let Some(name) = line[12..].split_whitespace().next() {
-            push_symbol(name.trim_matches(|c| c == ':' || c == '"' || c == ')'), "module", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name.trim_matches(|c| c == ':' || c == '"' || c == ')'),
+                "module",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     }
 }
@@ -612,10 +887,32 @@ fn parse_apex(
     if line.starts_with("//") {
         return;
     }
-    let stripped = strip_modifiers(line, &["public", "private", "global", "protected", "with sharing", "without sharing", "static", "virtual", "override"]);
+    let stripped = strip_modifiers(
+        line,
+        &[
+            "public",
+            "private",
+            "global",
+            "protected",
+            "with sharing",
+            "without sharing",
+            "static",
+            "virtual",
+            "override",
+        ],
+    );
     for kw in ["class", "interface", "enum", "trigger"] {
         if let Some(name) = ident_after(stripped, kw) {
-            push_symbol(name, "class", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name,
+                "class",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
             return;
         }
     }
@@ -625,7 +922,16 @@ fn parse_apex(
         if parts.len() >= 2 {
             let name = parts[parts.len() - 1];
             if !matches!(name, "if" | "for" | "while" | "switch" | "catch") {
-                push_symbol(name, "function", file_id, source_file, loc, line_no, used_ids, batch);
+                push_symbol(
+                    name,
+                    "function",
+                    file_id,
+                    source_file,
+                    loc,
+                    line_no,
+                    used_ids,
+                    batch,
+                );
             }
         }
     }
@@ -645,13 +951,28 @@ fn parse_robot(
     }
     if line.starts_with("***") && line.ends_with("***") {
         let sec = line.trim_matches('*').trim();
-        push_symbol(sec, "section", file_id, source_file, loc, line_no, used_ids, batch);
+        push_symbol(
+            sec,
+            "section",
+            file_id,
+            source_file,
+            loc,
+            line_no,
+            used_ids,
+            batch,
+        );
         return;
     }
     let lower = line.to_ascii_lowercase();
     if lower.starts_with("library") || lower.starts_with("resource") {
         if let Some(target) = line.split_whitespace().nth(1) {
-            batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
     }
 }
@@ -670,14 +991,29 @@ fn parse_dm(
     }
     if line.starts_with("#include") {
         if let Some(target) = first_quoted(line) {
-            batch.push_edge(import_edge(file_id, &target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                &target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
         return;
     }
     if let Some(paren) = line.find('(') {
         let head = line[..paren].trim();
         if head.starts_with('/') || head.starts_with("proc/") {
-            push_symbol(head, "function", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                head,
+                "function",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     }
 }
@@ -693,15 +1029,36 @@ fn parse_templates(
 ) {
     if line.starts_with("@using ") {
         if let Some(target) = line.split_whitespace().nth(1) {
-            batch.push_edge(import_edge(file_id, target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
     } else if line.starts_with("@section ") {
         if let Some(name) = line.split_whitespace().nth(1) {
-            push_symbol(name.trim_end_matches('{'), "section", file_id, source_file, loc, line_no, used_ids, batch);
+            push_symbol(
+                name.trim_end_matches('{'),
+                "section",
+                file_id,
+                source_file,
+                loc,
+                line_no,
+                used_ids,
+                batch,
+            );
         }
     } else if line.contains("{% include ") || line.contains("{% render ") {
         if let Some(target) = first_quoted(line) {
-            batch.push_edge(import_edge(file_id, &target, "imports", source_file, line_no));
+            batch.push_edge(import_edge(
+                file_id,
+                &target,
+                "imports",
+                source_file,
+                line_no,
+            ));
         }
     }
 }
@@ -720,7 +1077,16 @@ fn parse_sln(
             let rhs = line[eq + 1..].trim();
             if let Some(name) = rhs.split(',').next() {
                 let clean = name.trim().trim_matches('"');
-                push_symbol(clean, "module", file_id, source_file, loc, line_no, used_ids, batch);
+                push_symbol(
+                    clean,
+                    "module",
+                    file_id,
+                    source_file,
+                    loc,
+                    line_no,
+                    used_ids,
+                    batch,
+                );
             }
         }
     }
@@ -878,8 +1244,18 @@ fn pascal_routine_name(line: &str) -> Option<String> {
         let lower = rest.to_ascii_lowercase();
         let mut changed = false;
         for modifier in [
-            "public", "private", "protected", "published", "static", "virtual", "override",
-            "stdcall", "cdecl", "safecall", "register", "inline",
+            "public",
+            "private",
+            "protected",
+            "published",
+            "static",
+            "virtual",
+            "override",
+            "stdcall",
+            "cdecl",
+            "safecall",
+            "register",
+            "inline",
         ] {
             if lower.starts_with(modifier)
                 && rest.len() > modifier.len()
@@ -1063,10 +1439,7 @@ fn extract_pascal_source(
             }
             if let Some(name) = pascal_routine_name(line) {
                 let (id, label) = if let Some((cls, method)) = name.split_once('.') {
-                    (
-                        make_id(&[file_id, cls, method]),
-                        format!("{method}()"),
-                    )
+                    (make_id(&[file_id, cls, method]), format!("{method}()"))
                 } else {
                     (make_id(&[file_id, &name]), format!("{name}()"))
                 };
@@ -1083,10 +1456,7 @@ fn extract_pascal_source(
             }
         } else if let Some(name) = pascal_routine_name(line) {
             let (id, label) = if let Some((cls, method)) = name.split_once('.') {
-                (
-                    make_id(&[file_id, cls, method]),
-                    format!("{method}()"),
-                )
+                (make_id(&[file_id, cls, method]), format!("{method}()"))
             } else {
                 (make_id(&[file_id, &name]), format!("{name}()"))
             };
@@ -1260,10 +1630,11 @@ fn find_keyword_ci(line: &str, keyword: &str) -> Option<usize> {
     let mut i = 0;
     while i + kw.len() <= bytes.len() {
         if &bytes[i..i + kw.len()] == kw {
-            let before_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let before_ok =
+                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
             let after = i + kw.len();
-            let after_ok =
-                after >= bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+            let after_ok = after >= bytes.len()
+                || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
             if before_ok && after_ok {
                 return Some(i);
             }
@@ -1296,11 +1667,7 @@ fn apex_method_name(line: &str) -> Option<String> {
     }
     let paren = trimmed.find('(')?;
     let prefix = trimmed[..paren].trim();
-    if prefix.is_empty()
-        || prefix.contains('=')
-        || prefix.contains(';')
-        || prefix.contains('}')
-    {
+    if prefix.is_empty() || prefix.contains('=') || prefix.contains(';') || prefix.contains('}') {
         return None;
     }
     let words: Vec<&str> = prefix.split_whitespace().collect();
@@ -1308,7 +1675,11 @@ fn apex_method_name(line: &str) -> Option<String> {
         return None;
     }
     let name = *words.last()?;
-    if name.contains('.') || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$') {
+    if name.contains('.')
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    {
         return None;
     }
     let lower = name.to_ascii_lowercase();
@@ -1970,40 +2341,63 @@ mod tests {
 
     #[test]
     fn structural_extractors_handle_all_languages() {
-        let kt = KotlinExtractor.extract("App.kt", "import kotlin.io.*\nclass App {\n  fun run() {}\n}");
+        let kt = KotlinExtractor.extract(
+            "App.kt",
+            "import kotlin.io.*\nclass App {\n  fun run() {}\n}",
+        );
         assert!(kt.nodes.iter().any(|n| n.label == "App"));
         assert!(kt.nodes.iter().any(|n| n.label == ".run()"));
         assert!(kt.edges.iter().any(|e| e.relation == "imports"));
 
-        let dart = DartExtractor.extract("main.dart", "import 'package:app/core.dart';\nclass Widget {\n  void build() {}\n}");
+        let dart = DartExtractor.extract(
+            "main.dart",
+            "import 'package:app/core.dart';\nclass Widget {\n  void build() {}\n}",
+        );
         assert!(dart.nodes.iter().any(|n| n.label == "Widget"));
         assert!(dart.nodes.iter().any(|n| n.label == "build"));
 
-        let ps = PowerShellExtractor.extract("deploy.ps1", "Import-Module Az\nfunction Deploy-App {}");
+        let ps =
+            PowerShellExtractor.extract("deploy.ps1", "Import-Module Az\nfunction Deploy-App {}");
         assert!(ps.nodes.iter().any(|n| n.label == "Deploy-App()"));
         assert!(ps.edges.iter().any(|e| e.target == "Az"));
 
-        let pas = PascalExtractor.extract("hello.pas", "unit Hello;\nuses SysUtils;\nprocedure Greet; begin end;");
+        let pas = PascalExtractor.extract(
+            "hello.pas",
+            "unit Hello;\nuses SysUtils;\nprocedure Greet; begin end;",
+        );
         assert!(pas.nodes.iter().any(|n| n.label == "Hello"));
         assert!(pas.nodes.iter().any(|n| n.label == "Greet()"));
 
-        let cob = CobolExtractor.extract("calc.cob", "PROGRAM-ID. CALC.\nPROCEDURE DIVISION.\nCOPY BOOK1.");
+        let cob = CobolExtractor.extract(
+            "calc.cob",
+            "PROGRAM-ID. CALC.\nPROCEDURE DIVISION.\nCOPY BOOK1.",
+        );
         assert!(cob.nodes.iter().any(|n| n.label == "CALC"));
         assert!(cob.edges.iter().any(|e| e.target == "BOOK1"));
 
-        let vb = VbNetExtractor.extract("App.vb", "Imports System\nPublic Class App\n  Public Sub Main()\n  End Sub\nEnd Class");
+        let vb = VbNetExtractor.extract(
+            "App.vb",
+            "Imports System\nPublic Class App\n  Public Sub Main()\n  End Sub\nEnd Class",
+        );
         assert!(vb.nodes.iter().any(|n| n.label == "App"));
         assert!(vb.nodes.iter().any(|n| n.label == "Main"));
 
-        let cl = CommonLispExtractor.extract("core.lisp", "(defpackage :core)\n(defun solve (x) x)");
+        let cl =
+            CommonLispExtractor.extract("core.lisp", "(defpackage :core)\n(defun solve (x) x)");
         assert!(cl.nodes.iter().any(|n| n.label == "core"));
         assert!(cl.nodes.iter().any(|n| n.label == "solve"));
 
-        let apex = ApexExtractor.extract("AccountCtrl.cls", "public class AccountCtrl {\n  public void save() {}\n}");
+        let apex = ApexExtractor.extract(
+            "AccountCtrl.cls",
+            "public class AccountCtrl {\n  public void save() {}\n}",
+        );
         assert!(apex.nodes.iter().any(|n| n.label == "AccountCtrl"));
         assert!(apex.nodes.iter().any(|n| n.label == ".save()"));
 
-        let robot = RobotExtractor.extract("suite.robot", "*** Settings ***\nLibrary    SeleniumLibrary\n*** Test Cases ***");
+        let robot = RobotExtractor.extract(
+            "suite.robot",
+            "*** Settings ***\nLibrary    SeleniumLibrary\n*** Test Cases ***",
+        );
         assert!(robot.nodes.iter().any(|n| n.label == "Settings"));
         assert!(robot.edges.iter().any(|e| e.target == "SeleniumLibrary"));
 
@@ -2011,11 +2405,15 @@ mod tests {
         assert!(dm.nodes.iter().any(|n| n.label == "/mob/proc/Move"));
         assert!(dm.edges.iter().any(|e| e.target == "defs.dm"));
 
-        let tpl = TemplatesExtractor.extract("index.cshtml", "@using MyApp.Models\n@section Scripts {\n}");
+        let tpl = TemplatesExtractor
+            .extract("index.cshtml", "@using MyApp.Models\n@section Scripts {\n}");
         assert!(tpl.nodes.iter().any(|n| n.label == "Scripts"));
         assert!(tpl.edges.iter().any(|e| e.target == "MyApp.Models"));
 
-        let sln = SlnExtractor.extract("App.sln", "Project(\"{FAE04EC0}\") = \"Core\", \"Core\\Core.csproj\", \"{123}\"");
+        let sln = SlnExtractor.extract(
+            "App.sln",
+            "Project(\"{FAE04EC0}\") = \"Core\", \"Core\\Core.csproj\", \"{123}\"",
+        );
         assert!(sln.nodes.iter().any(|n| n.label == "Core"));
     }
 }

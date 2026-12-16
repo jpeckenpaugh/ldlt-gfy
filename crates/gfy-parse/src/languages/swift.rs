@@ -116,13 +116,7 @@ impl SwiftContext<'_, '_> {
                     };
                     add_contained_node(
                         self.batch,
-                        code_node(
-                            id.clone(),
-                            &name,
-                            self.source_file,
-                            &loc,
-                            node_type,
-                        ),
+                        code_node(id.clone(), &name, self.source_file, &loc, node_type),
                         parent_id,
                         "contains",
                         self.source_file,
@@ -169,13 +163,7 @@ impl SwiftContext<'_, '_> {
                         };
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id.clone(),
-                                label,
-                                self.source_file,
-                                &loc,
-                                node_type,
-                            ),
+                            code_node(id.clone(), label, self.source_file, &loc, node_type),
                             parent_id,
                             "contains",
                             self.source_file,

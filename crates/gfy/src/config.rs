@@ -36,7 +36,10 @@ impl Default for AppConfig {
 static CONFIG: OnceLock<AppConfig> = OnceLock::new();
 
 fn config_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var("GFY_CONFIG").ok().filter(|v| !v.trim().is_empty()) {
+    if let Some(path) = std::env::var("GFY_CONFIG")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
         return Some(PathBuf::from(path));
     }
     let default = PathBuf::from("config/default.toml");
@@ -85,9 +88,9 @@ pub(crate) fn parse_config(text: &str) -> Result<AppConfig, String> {
             section = line[1..line.len() - 1].trim().to_string();
             continue;
         }
-        let (key, value) = line.split_once('=').ok_or_else(|| {
-            format!("config line {}: expected key = value", line_idx + 1)
-        })?;
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("config line {}: expected key = value", line_idx + 1))?;
         let key = key.trim();
         let value = parse_value(value);
         let full_key = if section.is_empty() {
@@ -159,7 +162,10 @@ mod tests {
 
     #[test]
     fn empty_config_yields_defaults() {
-        assert_eq!(parse_config("").expect("parse empty config"), AppConfig::default());
+        assert_eq!(
+            parse_config("").expect("parse empty config"),
+            AppConfig::default()
+        );
         let text = r#"
             [build]
             out_dir = "graphify-out"
@@ -172,7 +178,10 @@ mod tests {
             port = 0
             open_browser = true
         "#;
-        assert_eq!(parse_config(text).expect("parse default values"), AppConfig::default());
+        assert_eq!(
+            parse_config(text).expect("parse default values"),
+            AppConfig::default()
+        );
     }
 
     #[test]

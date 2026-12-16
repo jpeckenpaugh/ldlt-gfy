@@ -109,13 +109,7 @@ impl LuaContext<'_, '_> {
                         .insert((node.start_byte(), node.end_byte()), id.clone());
                     add_contained_node(
                         self.batch,
-                        code_node(
-                            id.clone(),
-                            name,
-                            self.source_file,
-                            &loc,
-                            "function",
-                        ),
+                        code_node(id.clone(), name, self.source_file, &loc, "function"),
                         parent_id,
                         "contains",
                         self.source_file,

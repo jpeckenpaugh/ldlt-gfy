@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
-use super::{add_contained_node, basename, code_node, file_stem_id, make_id, node_location, node_text};
+use super::{
+    add_contained_node, basename, code_node, file_stem_id, make_id, node_location, node_text,
+};
 
 /// Extractor for SQL source files.
 pub struct SqlExtractor;
@@ -49,7 +51,14 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
 
     let mut used_ids = BTreeSet::new();
     used_ids.insert(file_id.clone());
-    collect_defs(tree.root_node(), source_file, source, &file_id, &mut used_ids, &mut batch);
+    collect_defs(
+        tree.root_node(),
+        source_file,
+        source,
+        &file_id,
+        &mut used_ids,
+        &mut batch,
+    );
     batch
 }
 

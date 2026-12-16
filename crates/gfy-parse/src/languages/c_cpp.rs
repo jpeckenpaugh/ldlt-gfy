@@ -83,7 +83,10 @@ pub fn extract(source_file: &str, source: &str) -> ExtractionBatch {
     ctx.collect_includes(tree.root_node());
     ctx.collect_calls(tree.root_node(), &file_id);
     ctx.collect_string_tests();
-    if source.contains("@interface") || source.contains("@implementation") || source.contains("@protocol") {
+    if source.contains("@interface")
+        || source.contains("@implementation")
+        || source.contains("@protocol")
+    {
         ctx.collect_objc_declarations();
     }
 
@@ -213,13 +216,15 @@ impl CCppContext<'_, '_> {
                             if child.kind() != "enumerator" {
                                 continue;
                             }
-                            let Some(ename_node) = child.child_by_field_name("name").or_else(|| {
-                                let mut c = child.walk();
-                                let found = child.named_children(&mut c).find(|n| {
-                                    matches!(n.kind(), "identifier" | "type_identifier")
-                                });
-                                found
-                            }) else {
+                            let Some(ename_node) =
+                                child.child_by_field_name("name").or_else(|| {
+                                    let mut c = child.walk();
+                                    let found = child.named_children(&mut c).find(|n| {
+                                        matches!(n.kind(), "identifier" | "type_identifier")
+                                    });
+                                    found
+                                })
+                            else {
                                 continue;
                             };
                             let ename = node_text(ename_node, self.source).trim();
@@ -335,13 +340,7 @@ impl CCppContext<'_, '_> {
                         let id = self.fresh_id(make_id(&[parent_id, &field_name]), line);
                         add_contained_node(
                             self.batch,
-                            code_node(
-                                id,
-                                field_name,
-                                self.source_file,
-                                &loc,
-                                "field",
-                            ),
+                            code_node(id, field_name, self.source_file, &loc, "field"),
                             parent_id,
                             "defines",
                             self.source_file,
@@ -715,9 +714,18 @@ int main(void) {
 
         assert_eq!(node_by_label("main.c").node_type.as_deref(), Some("file"));
         assert_eq!(node_by_label("Point").node_type.as_deref(), Some("struct"));
-        assert_eq!(node_by_label("Point").source_location.as_deref(), Some("L4-L7"));
-        assert_eq!(node_by_label("add()").node_type.as_deref(), Some("function"));
-        assert_eq!(node_by_label("main()").node_type.as_deref(), Some("function"));
+        assert_eq!(
+            node_by_label("Point").source_location.as_deref(),
+            Some("L4-L7")
+        );
+        assert_eq!(
+            node_by_label("add()").node_type.as_deref(),
+            Some("function")
+        );
+        assert_eq!(
+            node_by_label("main()").node_type.as_deref(),
+            Some("function")
+        );
 
         let main_id = &node_by_label("main()").id;
         let add_id = &node_by_label("add()").id;
@@ -763,10 +771,7 @@ public:
                 .unwrap_or_else(|| panic!("missing node {label}"))
         };
 
-        assert_eq!(
-            node_by_label("app").node_type.as_deref(),
-            Some("namespace")
-        );
+        assert_eq!(node_by_label("app").node_type.as_deref(), Some("namespace"));
         assert_eq!(node_by_label("Base").node_type.as_deref(), Some("class"));
         assert_eq!(node_by_label("Service").node_type.as_deref(), Some("class"));
         assert_eq!(
@@ -785,8 +790,9 @@ public:
         assert!(batch.edges.iter().any(|e| {
             e.source == *service_id && e.target == *execute_id && e.relation == "has_method"
         }));
-        assert!(batch.edges.iter().any(|e| {
-            e.source == *execute_id && e.target == *run_id && e.relation == "calls"
-        }));
+        assert!(batch
+            .edges
+            .iter()
+            .any(|e| { e.source == *execute_id && e.target == *run_id && e.relation == "calls" }));
     }
 }

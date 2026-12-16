@@ -451,7 +451,10 @@ impl TsJsContext<'_, '_> {
                     };
                     if matches!(
                         value.kind(),
-                        "arrow_function" | "function_expression" | "function" | "generator_function"
+                        "arrow_function"
+                            | "function_expression"
+                            | "function"
+                            | "generator_function"
                     ) {
                         self.collect_defs(child, parent_id, parent_is_class);
                         continue;

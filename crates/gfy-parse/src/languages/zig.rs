@@ -6,8 +6,8 @@ use gfy_core::ir::ExtractionBatch;
 use tree_sitter::{Node, Parser};
 
 use super::{
-    add_contained_node, basename, code_node, flush_pending, import_edge,
-    last_segment, make_id, node_location, node_text, register_symbol, PendingCall,
+    add_contained_node, basename, code_node, flush_pending, import_edge, last_segment, make_id,
+    node_location, node_text, register_symbol, PendingCall,
 };
 
 /// Extractor for Zig source files.
@@ -105,7 +105,9 @@ impl ZigContext<'_, '_> {
                 if matches!(container_kind, Some("enum") | Some("union_enum")) {
                     let name_node = node.child_by_field_name("name").or_else(|| {
                         let mut cursor = node.walk();
-                        let found = node.children(&mut cursor).find(|c| c.kind() == "identifier");
+                        let found = node
+                            .children(&mut cursor)
+                            .find(|c| c.kind() == "identifier");
                         found
                     });
                     if let Some(name_node) = name_node {
@@ -252,9 +254,8 @@ impl ZigContext<'_, '_> {
                             let mut tagged = false;
                             if value_kind == "union_declaration" {
                                 let mut children = value_node.walk();
-                                tagged = value_node
-                                    .children(&mut children)
-                                    .any(|c| c.kind() == "(");
+                                tagged =
+                                    value_node.children(&mut children).any(|c| c.kind() == "(");
                             }
                             let inner_kind = match value_kind {
                                 "struct_declaration" => "struct",

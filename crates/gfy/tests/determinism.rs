@@ -9,10 +9,7 @@ static FIXTURE_FILES: &[(&str, &str)] = &[
          def alpha(x):\n    return helper(x)\n\n\
          class Engine:\n    def run(self):\n        return alpha(1)\n",
     ),
-    (
-        "pkg/util.py",
-        "def helper(value):\n    return value + 1\n",
-    ),
+    ("pkg/util.py", "def helper(value):\n    return value + 1\n"),
     (
         "src/lib.rs",
         "pub fn entry() { helper(); }\nfn helper() {}\n",
