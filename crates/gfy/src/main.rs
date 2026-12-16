@@ -22,6 +22,7 @@ use gfy_core::arena::GraphArena;
 use gfy_core::cluster;
 use gfy_core::codec;
 use gfy_core::ir::{ExtractionBatch, RawEdge, RawHyperedge, RawMetadata, RawNode, RawValue};
+use gfy_core::merge;
 use gfy_core::query;
 use gfy_core::resolve;
 
@@ -76,6 +77,22 @@ fn main() -> ExitCode {
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("update failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("merge") => {
+            let parsed = match parse_merge_args(&args[1..]) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    eprintln!("{err}\nusage: gfy merge <repo1>=<graph1.bin> [<repo2>=<graph2.bin> ...] --out <out_dir>");
+                    return ExitCode::from(2);
+                }
+            };
+            match cmd_merge(parsed) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("merge failed: {err}");
                     ExitCode::FAILURE
                 }
             }
@@ -1174,6 +1191,7 @@ fn usage_text() -> &'static str {
     "usage: gfy verify-oracle <extractions.json> <graph.json>\n\
             gfy build <repo_dir> [--out <out_dir>]\n\
             gfy update <repo_dir> [--out <out_dir>]\n\
+            gfy merge <repo1>=<graph1.bin> [<repo2>=<graph2.bin> ...] --out <out_dir>\n\
             gfy build-github <owner/repo|url> [ref] [--ref|--branch|--tag|--release|--commit <value>] [--out <out_dir>]\n\
             gfy github-refs <owner/repo|url> [--kind branches|tags|releases|commits|all] [--limit N] [--json]\n\
             gfy demo [--host ADDR] [--port N] [--graph <graph.bin>] [--no-open]\n\
@@ -1181,6 +1199,104 @@ fn usage_text() -> &'static str {
             gfy path <graph.bin> <src> <dst>\n\
             gfy explain <graph.bin> <node>\n\
             gfy export <graph.bin> <out.json>"
+}
+
+struct MergeArgs {
+    inputs: Vec<(String, String)>,
+    out_dir: String,
+}
+
+fn parse_merge_args(rest: &[String]) -> Result<MergeArgs, String> {
+    const USAGE: &str =
+        "usage: gfy merge <repo1>=<graph1.bin> [<repo2>=<graph2.bin> ...] --out <out_dir>";
+    let mut inputs: Vec<(String, String)> = Vec::new();
+    let mut seen_repos: BTreeSet<String> = BTreeSet::new();
+    let mut out_dir: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = rest[i].as_str();
+        if arg == "--out" {
+            let value = rest
+                .get(i + 1)
+                .ok_or_else(|| format!("missing value for --out\n{USAGE}"))?;
+            if out_dir.is_some() {
+                return Err("duplicate --out option".to_string());
+            }
+            out_dir = Some(value.clone());
+            i += 2;
+        } else if arg.starts_with("--") {
+            return Err(format!("unknown option: {arg}"));
+        } else {
+            let (repo, graph_path) = arg
+                .split_once('=')
+                .ok_or_else(|| format!("expected <repo>=<graph.bin>, got '{arg}'\n{USAGE}"))?;
+            if repo.is_empty() {
+                return Err("repository name must not be empty".to_string());
+            }
+            if graph_path.is_empty() {
+                return Err(format!("graph path for '{repo}' must not be empty"));
+            }
+            if !seen_repos.insert(repo.to_string()) {
+                return Err(format!("duplicate repository name: {repo}"));
+            }
+            inputs.push((repo.to_string(), graph_path.to_string()));
+            i += 1;
+        }
+    }
+    if inputs.is_empty() {
+        return Err(format!(
+            "at least one <repo>=<graph.bin> input is required\n{USAGE}"
+        ));
+    }
+    let out_dir = out_dir.ok_or_else(|| format!("missing required --out <out_dir>\n{USAGE}"))?;
+    Ok(MergeArgs { inputs, out_dir })
+}
+
+fn cmd_merge(args: MergeArgs) -> Result<(), String> {
+    let mut loaded: Vec<(String, GraphArena)> = Vec::with_capacity(args.inputs.len());
+    for (repo, graph_path) in &args.inputs {
+        let arena = load_graph(graph_path)?;
+        loaded.push((repo.clone(), arena));
+    }
+
+    let inputs: Vec<(&str, &GraphArena)> = loaded
+        .iter()
+        .map(|(repo, arena)| (repo.as_str(), arena))
+        .collect();
+    let merged = merge::merge_graphs(&inputs);
+
+    fs::create_dir_all(&args.out_dir)
+        .map_err(|e| format!("failed to create {}: {e}", args.out_dir))?;
+    let out_path = Path::new(&args.out_dir);
+    let bin_path = out_path.join("graph.bin");
+    let json_path = out_path.join("graph.json");
+    let report_path = out_path.join("GRAPH_REPORT.md");
+
+    fs::write(&bin_path, codec::encode(&merged))
+        .map_err(|e| format!("failed to write {}: {e}", bin_path.display()))?;
+    fs::write(&json_path, codec::emit_graph_json(&merged))
+        .map_err(|e| format!("failed to write {}: {e}", json_path.display()))?;
+
+    let mut repo_names: Vec<&str> = args.inputs.iter().map(|(repo, _)| repo.as_str()).collect();
+    repo_names.sort_unstable();
+    let report_name = repo_names.join("+");
+    let report_md = report::generate_report(&report_name, &merged);
+    fs::write(&report_path, report_md)
+        .map_err(|e| format!("failed to write {}: {e}", report_path.display()))?;
+
+    println!(
+        "merged {} repositories: {} nodes, {} edges",
+        repo_names.len(),
+        merged.nodes.len(),
+        merged.edges.len()
+    );
+    println!(
+        "Output:     {}, {}, {}",
+        bin_path.display(),
+        json_path.display(),
+        report_path.display()
+    );
+    Ok(())
 }
 
 fn load_graph(graph_path: &str) -> Result<GraphArena, String> {
@@ -1577,6 +1693,122 @@ mod tests {
             codec::emit_graph_json(&arena_single),
             codec::emit_graph_json(&arena_multi)
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    fn make_repo_graph_bin(dir: &Path, repo_tag: &str) -> PathBuf {
+        let mut batch = ExtractionBatch::default();
+        batch.nodes.push(RawNode {
+            id: format!("{repo_tag}_a"),
+            label: format!("{repo_tag}_extract"),
+            file_type: "code".into(),
+            source_file: format!("src/{repo_tag}.rs"),
+            source_location: Some("L1".into()),
+            ..Default::default()
+        });
+        batch.nodes.push(RawNode {
+            id: format!("{repo_tag}_b"),
+            label: format!("{repo_tag}_parse"),
+            file_type: "code".into(),
+            source_file: format!("src/{repo_tag}.rs"),
+            source_location: Some("L5".into()),
+            ..Default::default()
+        });
+        batch.edges.push(RawEdge {
+            source: format!("{repo_tag}_a"),
+            target: format!("{repo_tag}_b"),
+            relation: "calls".into(),
+            confidence: "EXTRACTED".into(),
+            weight: Some(1.0),
+            ..Default::default()
+        });
+
+        let mut arena = resolve::resolve_batch(&batch);
+        let _ = cluster::cluster_seeded(&mut arena, 42);
+        let path = dir.join(format!("{repo_tag}.bin"));
+        fs::write(&path, codec::encode(&arena)).expect("write graph bin");
+        path
+    }
+
+    #[test]
+    fn parse_merge_args_accepts_inputs_and_out() {
+        let args: Vec<String> = vec![
+            "a=a.bin".into(),
+            "b=b.bin".into(),
+            "--out".into(),
+            "out".into(),
+        ];
+        let parsed = parse_merge_args(&args).expect("valid merge args");
+        assert_eq!(
+            parsed.inputs,
+            vec![
+                ("a".into(), "a.bin".into()),
+                ("b".into(), "b.bin".into())
+            ]
+        );
+        assert_eq!(parsed.out_dir, "out");
+
+        assert!(parse_merge_args(&["a=a.bin".into()]).is_err());
+        assert!(parse_merge_args(&["--out".into(), "out".into()]).is_err());
+        assert!(parse_merge_args(&["bad".into(), "--out".into(), "out".into()]).is_err());
+        assert!(parse_merge_args(&[
+            "a=a.bin".into(),
+            "a=b.bin".into(),
+            "--out".into(),
+            "out".into()
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn cli_merge_is_order_invariant_byte_for_byte() {
+        let tmp = std::env::temp_dir().join("graphify_cli_merge_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+
+        let a_bin = make_repo_graph_bin(&tmp, "repo_a");
+        let b_bin = make_repo_graph_bin(&tmp, "repo_b");
+        let a_arg = format!("repo_a={}", a_bin.display());
+        let b_arg = format!("repo_b={}", b_bin.display());
+
+        let out_ab = tmp.join("out_ab");
+        let out_ba = tmp.join("out_ba");
+        cmd_merge(
+            parse_merge_args(&[
+                a_arg.clone(),
+                b_arg.clone(),
+                "--out".into(),
+                out_ab.to_string_lossy().to_string(),
+            ])
+            .expect("parse ab"),
+        )
+        .expect("merge ab");
+        cmd_merge(
+            parse_merge_args(&[
+                b_arg,
+                a_arg,
+                "--out".into(),
+                out_ba.to_string_lossy().to_string(),
+            ])
+            .expect("parse ba"),
+        )
+        .expect("merge ba");
+
+        for file in ["graph.bin", "graph.json", "GRAPH_REPORT.md"] {
+            let ab = fs::read(out_ab.join(file)).expect("read ab output");
+            let ba = fs::read(out_ba.join(file)).expect("read ba output");
+            assert_eq!(ab, ba, "{file} differs between A+B and B+A");
+        }
+
+        let merged = load_graph(out_ab.join("graph.bin").to_str().unwrap()).expect("load merged");
+        let keys: BTreeSet<String> = merged
+            .nodes
+            .iter()
+            .filter_map(|n| merged.resolve(n.key).map(str::to_string))
+            .collect();
+        assert!(keys.contains("repo_a::repo_a_a"));
+        assert!(keys.contains("repo_b::repo_b_a"));
 
         let _ = fs::remove_dir_all(&tmp);
     }

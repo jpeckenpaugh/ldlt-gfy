@@ -243,7 +243,7 @@
     text-decoration-color: rgba(124, 196, 255, 0.4);
   }
   .hop-card .hop-link:hover { color: #b5ddff; }
-  #query-input {
+  #query-input, #url-input {
     flex: 1;
     min-width: 0;
     border: 1px solid var(--panel-border);
@@ -253,7 +253,8 @@
     padding: 6px 8px;
     font: inherit;
   }
-  #query-input:focus { outline: none; border-color: var(--accent); }
+  #url-input { min-width: 220px; max-width: 360px; }
+  #query-input:focus, #url-input:focus { outline: none; border-color: var(--accent); }
   #query-results {
     flex: 1;
     min-height: 0;
@@ -304,8 +305,10 @@
     <select id="snapshot-select" aria-label="Local snapshots">
       <option value="./snapshots/graphify.bin">graphify (20,782 nodes)</option>
     </select>
-    <label class="file-btn" for="file-input">Load local .bin</label>
-    <input id="file-input" type="file" accept=".bin,application/octet-stream">
+    <input id="url-input" type="text" placeholder="Graph URL (.bin or .bin.gz)" aria-label="Graph URL" autocomplete="off" spellcheck="false">
+    <button id="load-url" type="button">Load URL</button>
+    <label class="file-btn" for="file-input">Load local .bin/.bin.gz</label>
+    <input id="file-input" type="file" accept=".bin,.bin.gz,application/octet-stream,application/gzip,application/x-gzip">
     <button id="open-repo-folder" type="button">Open Repo Folder</button>
     <button id="restore-opfs" type="button">Restore OPFS cache</button>
     <button id="reset-view" type="button">Reset view</button>
@@ -330,6 +333,12 @@
         <input id="query-input" type="search" placeholder="Search symbols or paths…" autocomplete="off">
         <button id="query-run" type="button">Run</button>
       </div>
+    </section>
+    <section class="query-box">
+      <h2>Repository</h2>
+      <select id="repo-filter" class="control-select" aria-label="Filter by repository" disabled>
+        <option value="">All repositories</option>
+      </select>
     </section>
     <section class="query-box">
       <h2>Communities</h2>
@@ -367,12 +376,15 @@
   var tooltipEl = document.getElementById("hover-tooltip");
   var statusEl = document.getElementById("status");
   var snapshotSelect = document.getElementById("snapshot-select");
+  var urlInput = document.getElementById("url-input");
+  var loadUrlBtn = document.getElementById("load-url");
   var fileInput = document.getElementById("file-input");
   var openRepoBtn = document.getElementById("open-repo-folder");
   var restoreBtn = document.getElementById("restore-opfs");
   var resetBtn = document.getElementById("reset-view");
   var queryInput = document.getElementById("query-input");
   var queryRun = document.getElementById("query-run");
+  var repoFilterSelect = document.getElementById("repo-filter");
   var communityFilterSelect = document.getElementById("community-filter");
   var communityLegendEl = document.getElementById("community-legend");
   var pathStartLabelEl = document.getElementById("path-start-label");
@@ -403,6 +415,9 @@
   var hasGraph = false;
   var statusText = "";
   var activeCommunityFilter = -1;
+  var activeRepoFilter = "";
+  var currentGraphBytes = null;
+  var currentSourceLabel = "";
   var selectedNode = null;
   var pathStartNode = null;
   var hasActivePath = false;
@@ -470,6 +485,7 @@
     layoutWarmup = 48;
     dirty = true;
     activeCommunityFilter = -1;
+    activeRepoFilter = currentRepoSelection();
     selectedNode = null;
     pathStartNode = null;
     hasActivePath = false;
@@ -481,14 +497,94 @@
     populateGodNodes();
   }
 
+  function currentRepoSelection() {
+    return repoFilterSelect.value || "";
+  }
+
   function loadBytes(bytes, sourceLabel) {
     var status = hypervisor.loadGraphBin(bytes);
     if (status !== 0) {
       setStatus("Failed to load " + sourceLabel + " (error " + status + ")", true);
       return false;
     }
+    currentGraphBytes = bytes;
+    currentSourceLabel = sourceLabel;
+    populateRepos(bytes);
+    repoFilterSelect.value = "";
+    activeRepoFilter = "";
     onGraphLoaded(bytes.length, sourceLabel);
     return true;
+  }
+
+  function populateRepos(bytes) {
+    repoFilterSelect.innerHTML = '<option value="">All repositories</option>';
+    var repos = [];
+    try {
+      repos = GraphifyHypervisor.listRepos(bytes) || [];
+    } catch (_err) {
+      repos = [];
+    }
+    for (var i = 0; i < repos.length; i++) {
+      var repo = repos[i];
+      var opt = document.createElement("option");
+      opt.value = repo.name;
+      opt.textContent = repo.name + " (" + repo.count.toLocaleString() + ")";
+      repoFilterSelect.appendChild(opt);
+    }
+    repoFilterSelect.disabled = repos.length === 0;
+  }
+
+  function applyRepoFilter(repo) {
+    if (!loaded || !currentGraphBytes) return;
+    var repoName = repo || "";
+    var bytes = currentGraphBytes;
+    if (repoName) {
+      try {
+        bytes = GraphifyHypervisor.filterGraphByRepo(currentGraphBytes, repoName);
+      } catch (err) {
+        setStatus("Could not filter repository: " + (err && err.message ? err.message : err), true);
+        repoFilterSelect.value = activeRepoFilter;
+        return;
+      }
+      if (!bytes) {
+        setStatus("No nodes found for repository " + repoName, true);
+        repoFilterSelect.value = activeRepoFilter;
+        return;
+      }
+    } else {
+      bytes = currentGraphBytes;
+    }
+    var status = hypervisor.loadGraphBin(bytes);
+    if (status !== 0) {
+      setStatus("Failed to load repository view (error " + status + ")", true);
+      repoFilterSelect.value = activeRepoFilter;
+      return;
+    }
+    activeRepoFilter = repoName;
+    repoFilterSelect.value = repoName;
+    var label = repoName
+      ? repoName + " (" + hypervisor.nodeCount().toLocaleString() + " nodes)"
+      : currentSourceLabel;
+    onGraphLoaded(bytes.length, label);
+    repoFilterSelect.value = repoName;
+  }
+
+
+  function loadSnapshot(url, label) {
+    setStatus("Loading " + label + "…");
+    return fetch(url).then(function (response) {
+      if (!response.ok) {
+        throw new Error("Failed to fetch " + url + " (" + response.status + ")");
+      }
+      return response.arrayBuffer();
+    }).then(function (buffer) {
+      return GraphifyHypervisor.decodeGraphBytes(new Uint8Array(buffer), url);
+    }).then(function (bytes) {
+      return loadBytes(bytes, label);
+    }).catch(function (err) {
+      setStatus("Could not load " + label + ": " + (err && err.message ? err.message : err), true);
+      return false;
+    });
   }
 
   function setSnapshotOptions(list) {
@@ -525,7 +621,20 @@
     loadSnapshot(url, label);
   }
 
+  function queryGraphUrl() {
+    try {
+      var value = new URLSearchParams(window.location.search).get("graph");
+      return value && value.trim() ? value.trim() : "";
+    } catch (_err) {
+      return "";
+    }
+  }
+
   function initSnapshots() {
+    var graphParam = queryGraphUrl();
+    if (graphParam) {
+      urlInput.value = graphParam;
+    }
     return fetch("./snapshots/manifest.json").then(function (response) {
       if (!response.ok) {
         throw new Error("Failed to fetch snapshot manifest (" + response.status + ")");
@@ -540,11 +649,20 @@
       return [{ name: "graphify (20,782 nodes)", url: "./snapshots/graphify.bin" }];
     }).then(function (list) {
       setSnapshotOptions(list);
+      if (graphParam) {
+        for (var i = 0; i < snapshotSelect.options.length; i++) {
+          if (snapshotSelect.options[i].value === graphParam) {
+            snapshotSelect.value = graphParam;
+            break;
+          }
+        }
+        return loadSnapshot(graphParam, graphParam);
+      }
       if (list.length > 0) {
         snapshotSelect.value = list[0].url;
         return loadSnapshot(list[0].url, list[0].name || list[0].url);
       }
-      setStatus("Ready. Load a local .bin, open a repo folder, or pass --graph to `gfy demo`.");
+      setStatus("Ready. Load a local .bin/.bin.gz, load a URL, open a repo folder, or pass --graph to `gfy demo`.");
       return false;
     });
   }
@@ -747,6 +865,27 @@
 
   snapshotSelect.addEventListener("change", loadSelectedSnapshot);
 
+  function loadUrlFromInput() {
+    var url = urlInput.value.trim();
+    if (!url) {
+      setStatus("Enter a graph URL (.bin or .bin.gz).", true);
+      return;
+    }
+    loadSnapshot(url, url);
+  }
+
+  loadUrlBtn.addEventListener("click", loadUrlFromInput);
+  urlInput.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      loadUrlFromInput();
+    }
+  });
+
+  repoFilterSelect.addEventListener("change", function () {
+    applyRepoFilter(repoFilterSelect.value);
+  });
+
   resetBtn.addEventListener("click", function () {
     zoom = 1.0;
     panX = 0.0;
@@ -759,7 +898,8 @@
     var file = fileInput.files && fileInput.files[0];
     if (!file) return;
     file.arrayBuffer().then(function (buffer) {
-      var bytes = new Uint8Array(buffer);
+      return GraphifyHypervisor.decodeGraphBytes(new Uint8Array(buffer), file.name);
+    }).then(function (bytes) {
       if (loadBytes(bytes, file.name)) {
         return storeInOpfs(bytes);
       }
@@ -794,7 +934,13 @@
         setStatus("Ingesting " + files.length + " files from " + repoName + "…");
         var bundle = GraphifyIngest.packFileBundle(files);
         var graphBin = hypervisor.ingestBundle(bundle);
-        onGraphLoaded(graphBin.length, repoName + " (" + files.length + " files)");
+        currentGraphBytes = graphBin;
+        currentSourceLabel = repoName + " (" + files.length + " files)";
+        populateRepos(graphBin);
+        repoFilterSelect.value = "";
+        activeRepoFilter = "";
+        onGraphLoaded(graphBin.length, currentSourceLabel);
+        repoFilterSelect.value = "";
         return storeInOpfs(graphBin);
       });
     }).catch(function (err) {

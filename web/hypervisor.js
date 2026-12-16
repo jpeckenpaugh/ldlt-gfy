@@ -31,6 +31,247 @@
     throw new TypeError("Expected bytes as Uint8Array or ArrayBuffer");
   }
 
+  var SNAPSHOT_MAGIC = [71, 80, 72, 89, 66, 73, 78, 49]; // "GPHYBIN1"
+  var HEADER_LEN = 44;
+  var NODE_RECORD_LEN = 36;
+  var EDGE_RECORD_LEN = 16;
+
+  function parseSnapshotLayout(input) {
+    if (input.length < HEADER_LEN) {
+      throw new Error("Invalid snapshot: truncated header");
+    }
+    for (var i = 0; i < SNAPSHOT_MAGIC.length; i++) {
+      if (input[i] !== SNAPSHOT_MAGIC[i]) {
+        throw new Error("Invalid snapshot magic");
+      }
+    }
+    var view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+    var version = view.getUint32(8, true);
+    if (version !== 1) {
+      throw new Error("Unsupported snapshot version " + version);
+    }
+    var flags = view.getUint32(12, true);
+    var reserved = view.getUint32(40, true);
+    if (flags !== 0 || reserved !== 0) {
+      throw new Error("Invalid snapshot header");
+    }
+    var stringCount = view.getUint32(24, true);
+    var nodeCount = view.getUint32(28, true);
+    var edgeCount = view.getUint32(32, true);
+    var labelCount = view.getUint32(36, true);
+
+    var cursor = HEADER_LEN;
+    var stringStarts = new Uint32Array(stringCount);
+    var stringLengths = new Uint32Array(stringCount);
+    for (var s = 0; s < stringCount; s++) {
+      if (cursor + 4 > input.length) {
+        throw new Error("Invalid snapshot: truncated string table");
+      }
+      var len = view.getUint32(cursor, true);
+      cursor += 4;
+      if (cursor + len > input.length) {
+        throw new Error("Invalid snapshot: truncated string table");
+      }
+      stringStarts[s] = cursor;
+      stringLengths[s] = len;
+      cursor += len;
+    }
+    for (var l = 0; l < labelCount; l++) {
+      if (cursor + 8 > input.length) {
+        throw new Error("Invalid snapshot: truncated label table");
+      }
+      var labelLen = view.getUint32(cursor + 4, true);
+      cursor += 8;
+      if (cursor + labelLen > input.length) {
+        throw new Error("Invalid snapshot: truncated label table");
+      }
+      cursor += labelLen;
+    }
+    cursor += (4 - (cursor % 4)) % 4;
+    var nodesStart = cursor;
+    var nodesEnd = nodesStart + nodeCount * NODE_RECORD_LEN;
+    if (nodesEnd > input.length) {
+      throw new Error("Invalid snapshot: truncated node table");
+    }
+    var edgesStart = nodesEnd;
+    var edgesEnd = edgesStart + edgeCount * EDGE_RECORD_LEN;
+    if (edgesEnd > input.length) {
+      throw new Error("Invalid snapshot: truncated edge table");
+    }
+    if (edgesEnd !== input.length) {
+      throw new Error("Invalid snapshot: trailing bytes");
+    }
+    return {
+      input: input,
+      view: view,
+      stringCount: stringCount,
+      stringStarts: stringStarts,
+      stringLengths: stringLengths,
+      nodeCount: nodeCount,
+      edgeCount: edgeCount,
+      labelCount: labelCount,
+      nodesStart: nodesStart,
+      edgesStart: edgesStart
+    };
+  }
+
+  function makeStringReader(layout) {
+    var decoder = new TextDecoder();
+    var cache = new Map();
+    return function (sid) {
+      if (sid >= layout.stringCount) {
+        throw new Error("Invalid string reference");
+      }
+      if (cache.has(sid)) return cache.get(sid);
+      var start = layout.stringStarts[sid];
+      var len = layout.stringLengths[sid];
+      var text = decoder.decode(layout.input.subarray(start, start + len));
+      cache.set(sid, text);
+      return text;
+    };
+  }
+
+  /** Whether bytes start with the gzip magic header. */
+  GraphifyHypervisor.isGzip = function (bytes) {
+    var input = toUint8Array(bytes);
+    return input.length >= 2 && input[0] === 0x1f && input[1] === 0x8b;
+  };
+
+  /** Decompress gzip bytes using the browser's native DecompressionStream. */
+  GraphifyHypervisor.decompressGzip = function (bytes) {
+    var input = toUint8Array(bytes);
+    var Ctor = (root && root.DecompressionStream) ||
+      (typeof DecompressionStream !== "undefined" ? DecompressionStream : null);
+    if (typeof Ctor !== "function") {
+      return Promise.reject(new Error("DecompressionStream is not available in this browser"));
+    }
+    var decompressed;
+    try {
+      decompressed = new Blob([input]).stream().pipeThrough(new Ctor("gzip"));
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return new Response(decompressed).arrayBuffer().then(function (buffer) {
+      return new Uint8Array(buffer);
+    });
+  };
+
+  /**
+   * Resolve raw bytes to a graph snapshot, transparently gunzipping
+   * `.bin.gz` payloads (detected by extension or gzip magic header).
+   */
+  GraphifyHypervisor.decodeGraphBytes = function (bytes, nameOrUrl) {
+    var input = toUint8Array(bytes);
+    var hint = nameOrUrl == null ? "" : String(nameOrUrl);
+    var looksGzip = GraphifyHypervisor.isGzip(input) || /\.gz(?:[?#].*)?$/i.test(hint);
+    if (!looksGzip) return Promise.resolve(input);
+    return GraphifyHypervisor.decompressGzip(input);
+  };
+
+  /**
+   * List repository namespaces (`<repo>::...` node keys) in a snapshot along
+   * with their node counts, sorted by repository name.
+   */
+  GraphifyHypervisor.listRepos = function (bytes) {
+    var layout = parseSnapshotLayout(toUint8Array(bytes));
+    var readString = makeStringReader(layout);
+    var counts = new Map();
+    for (var i = 0; i < layout.nodeCount; i++) {
+      var off = layout.nodesStart + i * NODE_RECORD_LEN;
+      var key = readString(layout.view.getUint32(off, true));
+      var sep = key.indexOf("::");
+      if (sep <= 0) continue;
+      var repo = key.slice(0, sep);
+      counts.set(repo, (counts.get(repo) || 0) + 1);
+    }
+    var repos = [];
+    counts.forEach(function (count, name) {
+      repos.push({ name: name, count: count });
+    });
+    repos.sort(function (a, b) {
+      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    });
+    return repos;
+  };
+
+  /**
+   * Return a new snapshot containing only nodes whose key starts with
+   * `<repo>::`, with edges remapped to the filtered node table. Returns null
+   * when no nodes belong to the repository.
+   */
+  GraphifyHypervisor.filterGraphByRepo = function (bytes, repo) {
+    var input = toUint8Array(bytes);
+    var layout = parseSnapshotLayout(input);
+    if (!repo) return new Uint8Array(input);
+    var readString = makeStringReader(layout);
+    var prefix = String(repo) + "::";
+    var map = new Int32Array(layout.nodeCount);
+    map.fill(-1);
+    var selected = 0;
+    for (var i = 0; i < layout.nodeCount; i++) {
+      var off = layout.nodesStart + i * NODE_RECORD_LEN;
+      var key = readString(layout.view.getUint32(off, true));
+      if (key.indexOf(prefix) === 0) {
+        map[i] = selected++;
+      }
+    }
+    if (selected === 0) return null;
+
+    var retained = 0;
+    for (var e = 0; e < layout.edgeCount; e++) {
+      var eoff = layout.edgesStart + e * EDGE_RECORD_LEN;
+      var src = layout.view.getUint32(eoff, true);
+      var dst = layout.view.getUint32(eoff + 4, true);
+      if (src < layout.nodeCount && dst < layout.nodeCount && map[src] >= 0 && map[dst] >= 0) {
+        retained++;
+      }
+    }
+
+    var prefixLen = layout.nodesStart;
+    var out = new Uint8Array(
+      prefixLen + selected * NODE_RECORD_LEN + retained * EDGE_RECORD_LEN
+    );
+    out.set(input.subarray(0, prefixLen), 0);
+    var outView = new DataView(out.buffer);
+    outView.setUint32(28, selected, true);
+    outView.setUint32(32, retained, true);
+
+    var outNodeOff = prefixLen;
+    for (var n = 0; n < layout.nodeCount; n++) {
+      if (map[n] < 0) continue;
+      var inNodeOff = layout.nodesStart + n * NODE_RECORD_LEN;
+      out.set(input.subarray(inNodeOff, inNodeOff + NODE_RECORD_LEN), outNodeOff);
+      outNodeOff += NODE_RECORD_LEN;
+    }
+
+    var degreeIn = new Uint32Array(selected);
+    var degreeOut = new Uint32Array(selected);
+    var outEdgeOff = prefixLen + selected * NODE_RECORD_LEN;
+    for (var j = 0; j < layout.edgeCount; j++) {
+      var inEdgeOff = layout.edgesStart + j * EDGE_RECORD_LEN;
+      var oldSrc = layout.view.getUint32(inEdgeOff, true);
+      var oldDst = layout.view.getUint32(inEdgeOff + 4, true);
+      if (oldSrc >= layout.nodeCount || oldDst >= layout.nodeCount) continue;
+      var newSrc = map[oldSrc];
+      var newDst = map[oldDst];
+      if (newSrc < 0 || newDst < 0) continue;
+      outView.setUint32(outEdgeOff, newSrc, true);
+      outView.setUint32(outEdgeOff + 4, newDst, true);
+      out.set(input.subarray(inEdgeOff + 8, inEdgeOff + EDGE_RECORD_LEN), outEdgeOff + 8);
+      degreeOut[newSrc]++;
+      degreeIn[newDst]++;
+      outEdgeOff += EDGE_RECORD_LEN;
+    }
+
+    var nodeOff = prefixLen;
+    for (var k = 0; k < selected; k++) {
+      outView.setUint32(nodeOff + 24, degreeIn[k], true);
+      outView.setUint32(nodeOff + 28, degreeOut[k], true);
+      nodeOff += NODE_RECORD_LEN;
+    }
+    return out;
+  };
+
   function GraphifyHypervisor(options) {
     options = options || {};
     this.wasmUrl = options.wasmUrl || defaultWasmUrl();

@@ -1,1 +1,4 @@
-[{"name": "graphify (20,782 nodes)", "url": "./snapshots/graphify.bin"}]
+[
+  {"name": "graphify (20,782 nodes)", "url": "./snapshots/graphify.bin"},
+  {"name": "ldlt-network (25,435 nodes)", "url": "./snapshots/ldlt-network.bin"}
+]
