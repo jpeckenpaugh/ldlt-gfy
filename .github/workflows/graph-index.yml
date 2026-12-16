@@ -1,0 +1,129 @@
+name: Graph Index
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (commit SHA, tag, or branch) to check out and index
+        required: false
+        type: string
+        default: ''
+      gfy_image:
+        description: Pinned gfy container image (prefer @sha256:... digest)
+        required: true
+        type: string
+      out_dir:
+        description: Output directory relative to the repository root
+        required: false
+        type: string
+        default: graphify-out
+      upload_release_assets:
+        description: Upload graph.bin, graph.json, and SHA256SUMS to the GitHub release
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  graph-index:
+    name: Build, validate, and attest graph index
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          clean: true
+          fetch-depth: 0
+
+      - name: Generate graph index in pinned gfy container
+        env:
+          GFY_IMAGE: ${{ inputs.gfy_image }}
+          OUT_DIR: ${{ inputs.out_dir }}
+        run: |
+          set -euo pipefail
+          case "$OUT_DIR" in
+            ''|/*|*..*) echo "out_dir must be a relative path inside the repository" >&2; exit 1 ;;
+          esac
+          mkdir -p "$GITHUB_WORKSPACE/$OUT_DIR"
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/work" \
+            "$GFY_IMAGE" build /work --out "/work/$OUT_DIR"
+
+      - name: Validate graph.bin and graph.json
+        env:
+          OUT_DIR: ${{ inputs.out_dir }}
+        run: |
+          set -euo pipefail
+          python3 - "$OUT_DIR" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          out_dir = Path(sys.argv[1])
+          bin_path = out_dir / "graph.bin"
+          json_path = out_dir / "graph.json"
+
+          if not bin_path.is_file() or bin_path.stat().st_size <= 8:
+              sys.exit(f"graph.bin missing or empty: {bin_path}")
+          with bin_path.open("rb") as f:
+              magic = f.read(8)
+          if magic != b"GPHYBIN1":
+              sys.exit(f"graph.bin has invalid magic header: {magic!r}")
+
+          if not json_path.is_file() or json_path.stat().st_size == 0:
+              sys.exit(f"graph.json missing or empty: {json_path}")
+          try:
+              with json_path.open("r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              sys.exit(f"graph.json is not valid JSON: {exc}")
+          if not isinstance(data, dict) or not data:
+              sys.exit("graph.json must be a non-empty JSON object")
+
+          print(f"Validated {bin_path} ({bin_path.stat().st_size} bytes) and {json_path} ({json_path.stat().st_size} bytes)")
+          PY
+
+      - name: Generate SHA256SUMS
+        env:
+          OUT_DIR: ${{ inputs.out_dir }}
+        run: |
+          set -euo pipefail
+          (cd "$OUT_DIR" && sha256sum graph.bin graph.json > SHA256SUMS)
+          cat "$OUT_DIR/SHA256SUMS"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ inputs.out_dir }}/graph.bin
+            ${{ inputs.out_dir }}/graph.json
+            ${{ inputs.out_dir }}/SHA256SUMS
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph-index
+          path: |
+            ${{ inputs.out_dir }}/graph.bin
+            ${{ inputs.out_dir }}/graph.json
+            ${{ inputs.out_dir }}/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Upload release assets
+        if: ${{ inputs.upload_release_assets }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUT_DIR: ${{ inputs.out_dir }}
+          TAG_NAME: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG_NAME" \
+            "$OUT_DIR/graph.bin" \
+            "$OUT_DIR/graph.json" \
+            "$OUT_DIR/SHA256SUMS" \
+            --clobber

@@ -13,7 +13,10 @@ const TOP_BRIDGE_EDGES: usize = 20;
 
 /// Generate a human-readable Markdown report (`GRAPH_REPORT.md`) summarizing
 /// the resolved and clustered graph.
-pub fn generate_report(repo_name: &str, graph: &GraphArena, elapsed_ms: u64) -> String {
+///
+/// The report is deterministic: wall-clock timings are intentionally excluded
+/// so repeated builds of the same repository produce byte-identical artifacts.
+pub fn generate_report(repo_name: &str, graph: &GraphArena) -> String {
     let mut out = String::with_capacity(4096);
 
     let node_count = graph.nodes.len();
@@ -75,12 +78,7 @@ pub fn generate_report(repo_name: &str, graph: &GraphArena, elapsed_ms: u64) -> 
         ambiguous,
         pct(ambiguous, edge_count),
     );
-    let _ = writeln!(
-        out,
-        "- **Elapsed:** {} ms ({:.3}s)\n",
-        elapsed_ms,
-        elapsed_ms as f64 / 1000.0
-    );
+    let _ = writeln!(out);
 
     // -----------------------------------------------------------------------
     // Top God Nodes
@@ -288,14 +286,14 @@ mod tests {
     #[test]
     fn generate_report_includes_all_sections_and_metrics() {
         let g = make_sample_graph();
-        let md = generate_report("sample-repo", &g, 1234);
+        let md = generate_report("sample-repo", &g);
 
         assert!(md.contains("# Graph Report - sample-repo"));
         assert!(md.contains("## Summary"));
         assert!(md.contains("4 nodes · 4 edges · 2 communities"));
         assert!(md.contains("modularity"));
         assert!(md.contains("density"));
-        assert!(md.contains("1234 ms (1.234s)"));
+        assert!(!md.contains("Elapsed"));
         assert!(md.contains("## Top God Nodes"));
         assert!(md.contains("`beta`"));
         assert!(md.contains("## Community Breakdown (Top 2 of 2)"));
@@ -309,7 +307,7 @@ mod tests {
     #[test]
     fn generate_report_handles_empty_graph_gracefully() {
         let g = GraphArena::new();
-        let md = generate_report("empty-repo", &g, 0);
+        let md = generate_report("empty-repo", &g);
 
         assert!(md.contains("# Graph Report - empty-repo"));
         assert!(md.contains("0 nodes · 0 edges · 0 communities"));
@@ -332,7 +330,7 @@ mod tests {
         }
         g.rebuild_csr();
 
-        let md = generate_report("many-comms", &g, 42);
+        let md = generate_report("many-comms", &g);
         assert!(md.contains("## Community Breakdown (Top 20 of 25)"));
         assert!(md.contains("| 20 |"));
         assert!(!md.contains("| 21 |"));

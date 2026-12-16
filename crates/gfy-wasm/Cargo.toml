@@ -1,6 +1,6 @@
 [package]
 name = "gfy-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "WebAssembly C-ABI bindings and browser ingestion/render helpers for gfy"
@@ -14,4 +14,4 @@ categories = ["wasm", "graphics"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-gfy-core = { version = "0.1.0", path = "../gfy-core" }
+gfy-core = { version = "0.2.0", path = "../gfy-core" }

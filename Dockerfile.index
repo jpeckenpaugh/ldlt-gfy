@@ -1,0 +1,30 @@
+# Minimal static musl gfy CLI image for deterministic graph-index builds.
+#
+# Build (native architecture):
+#   docker build -f Dockerfile.index -t gfy-index .
+#
+# Run against a repository mounted at /work:
+#   docker run --rm --network none -v "$PWD:/work" gfy-index build /work --out /work/graphify-out
+#
+# Release images should be pinned by digest, e.g. ghcr.io/<owner>/gfy@sha256:<digest>.
+
+FROM rust:1-alpine AS builder
+
+RUN apk add --no-cache build-base
+
+WORKDIR /src
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+# The Alpine Rust toolchain targets *-unknown-linux-musl; force a fully static binary.
+ENV RUSTFLAGS="-C target-feature=+crt-static"
+RUN cargo build --release --locked -p gfy --bin gfy \
+    && strip target/release/gfy
+
+FROM scratch
+
+COPY --from=builder /src/target/release/gfy /usr/local/bin/gfy
+
+WORKDIR /work
+ENTRYPOINT ["gfy"]

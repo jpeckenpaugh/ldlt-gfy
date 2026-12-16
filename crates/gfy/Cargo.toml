@@ -1,6 +1,6 @@
 [package]
 name = "gfy"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Deterministic knowledge-graph CLI for codebases, with GitHub snapshot builds and queries"
@@ -15,7 +15,7 @@ name = "gfy"
 path = "src/main.rs"
 
 [dependencies]
-gfy-core = { version = "0.1.0", path = "../gfy-core" }
-gfy-parse = { version = "0.1.0", path = "../gfy-parse" }
+gfy-core = { version = "0.2.0", path = "../gfy-core" }
+gfy-parse = { version = "0.2.0", path = "../gfy-parse" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

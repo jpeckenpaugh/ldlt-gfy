@@ -682,7 +682,6 @@ fn write_outputs(
     arena: &GraphArena,
     manifest: &BTreeMap<String, String>,
     cache: &BTreeMap<String, ExtractionBatch>,
-    elapsed_ms: u64,
 ) -> Result<OutputPaths, String> {
     fs::create_dir_all(out_dir).map_err(|e| format!("failed to create {out_dir}: {e}"))?;
     let out_path = Path::new(out_dir);
@@ -711,7 +710,7 @@ fn write_outputs(
     fs::write(&cache_path, cache_json)
         .map_err(|e| format!("failed to write {}: {e}", cache_path.display()))?;
 
-    let report_md = report::generate_report(repo_name, arena, elapsed_ms);
+    let report_md = report::generate_report(repo_name, arena);
     fs::write(&report_path, report_md)
         .map_err(|e| format!("failed to write {}: {e}", report_path.display()))?;
 
@@ -774,8 +773,7 @@ fn build_named(
     let repo_name = repo_name_override
         .map(str::to_string)
         .unwrap_or_else(|| repo_display_name(repo_dir));
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    let outputs = write_outputs(out_dir, &repo_name, &arena, &manifest, &cache, elapsed_ms)?;
+    let outputs = write_outputs(out_dir, &repo_name, &arena, &manifest, &cache)?;
 
     if announce {
         let elapsed = started.elapsed();
@@ -905,14 +903,12 @@ fn update(repo_dir: &str, out_dir: &str) -> Result<UpdateStats, String> {
     let bridge_count = analyze::all_bridge_edges(&arena).len();
 
     let repo_name = repo_display_name(repo_dir);
-    let elapsed_ms = started.elapsed().as_millis() as u64;
     let outputs = write_outputs(
         out_dir,
         &repo_name,
         &arena,
         &new_manifest,
         &new_cache,
-        elapsed_ms,
     )?;
 
     let elapsed = started.elapsed();
