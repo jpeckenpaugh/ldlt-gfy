@@ -1,4 +1,17 @@
 [
-  {"name": "graphify (20,782 nodes)", "url": "./snapshots/graphify.bin"},
-  {"name": "ldlt-network (25,435 nodes)", "url": "./snapshots/ldlt-network.bin"}
+  {"name": "graphify (Python oracle reference — 20,782 nodes)", "url": "./snapshots/graphify.bin"},
+  {"name": "ldlt-network v0.2.0 (13 ldlt-* crates combined — 25,435 nodes)", "url": "./snapshots/ldlt-network.bin"},
+  {"name": "ldlt-gfy — Deterministic graph engine & CLI (3,362 nodes)", "url": "./snapshots/ldlt-gfy.bin"},
+  {"name": "ldlt-gkern — Kernel & systems crate (4,764 nodes)", "url": "./snapshots/ldlt-gkern.bin"},
+  {"name": "ldlt-numrust — Numerical computing crate (3,914 nodes)", "url": "./snapshots/ldlt-numrust.bin"},
+  {"name": "ldlt-gpu — GPU compute crate (3,524 nodes)", "url": "./snapshots/ldlt-gpu.bin"},
+  {"name": "ldlt-limpia-rs — Limpia Rust crate (2,561 nodes)", "url": "./snapshots/ldlt-limpia-rs.bin"},
+  {"name": "ldlt-arm — ARM architecture crate (1,963 nodes)", "url": "./snapshots/ldlt-arm.bin"},
+  {"name": "ldlt-games — Games collection (1,715 nodes)", "url": "./snapshots/ldlt-games.bin"},
+  {"name": "ldlt-brix — Brix crate (1,383 nodes)", "url": "./snapshots/ldlt-brix.bin"},
+  {"name": "ldlt-pacn — PACN crate (624 nodes)", "url": "./snapshots/ldlt-pacn.bin"},
+  {"name": "ldlt-npu — NPU crate (600 nodes)", "url": "./snapshots/ldlt-npu.bin"},
+  {"name": "ldlt-sql — SQL crate (476 nodes)", "url": "./snapshots/ldlt-sql.bin"},
+  {"name": "ldlt-fiveseven — FiveSeven crate (284 nodes)", "url": "./snapshots/ldlt-fiveseven.bin"},
+  {"name": "ldlt-kiln — Kiln crate (265 nodes)", "url": "./snapshots/ldlt-kiln.bin"}
 ]
